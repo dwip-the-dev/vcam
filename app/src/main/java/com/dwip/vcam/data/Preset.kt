@@ -274,6 +274,4 @@ data class Preset(
         jpegQuality = jpegQuality.coerceIn(60, 100)
     )
 
-    fun nearlyIdentityCurve(): Boolean =
-        curve.size <= 2 && abs(curve.firstOrNull()?.first ?: 0f) < 1e-3f && abs(curve.lastOrNull()?.first ?: 1f - 1f) < 1e-3f
 }

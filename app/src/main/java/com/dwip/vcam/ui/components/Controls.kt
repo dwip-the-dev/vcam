@@ -267,9 +267,9 @@ fun LabeledSliderRow(
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    steps: Int = 0
+    steps: Int = 0,
+    onChange: (Float) -> Unit
 ) {
     Column(modifier = modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
