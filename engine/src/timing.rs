@@ -39,13 +39,13 @@ pub fn vcam_log(msg: &str) {
     #[cfg(target_os = "android")]
     {
         use std::ffi::CString;
+        use std::os::raw::c_char;
         extern "C" {
-            fn __android_log_write(prio: i32, tag: *const i8, text: *const i8) -> i32;
+            fn __android_log_write(prio: i32, tag: *const c_char, text: *const c_char) -> i32;
         }
-        if let Ok(c) = CString::new(msg) {
-            let tag = b"vcam\0";
+        if let (Ok(c), Ok(tag)) = (CString::new(msg), CString::new("vcam")) {
             unsafe {
-                __android_log_write(4 /* INFO */, tag.as_ptr() as *const i8, c.as_ptr());
+                __android_log_write(4 /* INFO */, tag.as_ptr(), c.as_ptr());
             }
         }
     }
