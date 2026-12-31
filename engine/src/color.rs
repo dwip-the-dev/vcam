@@ -621,10 +621,14 @@ pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str
             }
         }
         let rpx = ((preset.effects.halation_radius * w as f32 / 4096.0).round() as usize).clamp(2, 64);
-        let box_r = ((rpx as f32 * 0.45 * 1.05).round() as usize).clamp(1, 48);
+        let sigma = (rpx as f32) * 0.45;
+        let (kernel, rad) = gaussian_kernel(sigma, rpx);
         let mut tmp = vec![0f32; n];
         let mut blurred = vec![0f32; n];
-        box_blur3(&hi, &mut blurred, &mut tmp, w, h, box_r);
+        unsafe {
+            crate::ffi::vcam_blur_h(hi.as_ptr(), tmp.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), rad as i32);
+            crate::ffi::vcam_blur_v(tmp.as_ptr(), blurred.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), rad as i32);
+        }
         let k = preset.effects.halation * 0.75;
         for i in 0..n {
             let gl = blurred[i] * k;
@@ -716,10 +720,13 @@ pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str
             crate::ffi::vcam_rgb_to_luma(rgb.r.as_ptr(), rgb.g.as_ptr(), rgb.b.as_ptr(), y.as_mut_ptr(), n);
         }
         let rad = ((w as f32 / 220.0).round() as usize).clamp(6, 48);
-        let box_r = ((rad as f32 * 0.55).round() as usize).clamp(2, 36);
+        let (kernel, krad) = gaussian_kernel(rad as f32 * 0.42, rad);
         let mut tmp = vec![0f32; n];
         let mut blur = vec![0f32; n];
-        box_blur3(&y, &mut blur, &mut tmp, w, h, box_r);
+        unsafe {
+            crate::ffi::vcam_blur_h(y.as_ptr(), tmp.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), krad as i32);
+            crate::ffi::vcam_blur_v(tmp.as_ptr(), blur.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), krad as i32);
+        }
         let amount = preset.detail.clarity * 0.70;
         let pr = SendPtr(rgb.r.as_mut_ptr());
         let pg = SendPtr(rgb.g.as_mut_ptr());
