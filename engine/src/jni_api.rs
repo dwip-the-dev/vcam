@@ -330,6 +330,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeProcessRearB
             format: if fmt.trim().is_empty() { "jpeg".into() } else { fmt },
             jpeg_quality: jpeg_quality.clamp(60, 100) as u32,
             chroma_444: true,
+            rotate_cw: 0,
         })?;
         Ok(fin.bytes)
     }));
