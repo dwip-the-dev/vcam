@@ -352,7 +352,7 @@ fun CameraScreen(state: VcamState) {
                         ZoomPill(
                             zoom = state.zoom,
                             superRes = state.zoom > 1.05f,
-                            onSelect = { z -> state.setZoom(z) }
+                            onSelect = { z -> state.applyZoom(z) }
                         )
                     }
                 }

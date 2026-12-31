@@ -226,13 +226,13 @@ class VcamState(context: Context) {
         syncFlash()
     }
 
-    fun setZoom(z: Float) {
+    fun applyZoom(z: Float) {
         zoom = z.coerceIn(1f, 4f)
         controller.zoom = zoom
     }
 
     fun cycleZoom() {
-        setZoom(if (zoom < 1.5f) 2f else 1f)
+        applyZoom(if (zoom < 1.5f) 2f else 1f)
     }
 
     fun toggleJw() {
@@ -265,7 +265,7 @@ class VcamState(context: Context) {
         syncManual()
     }
 
-    fun setFlash(choice: FlashChoice) {
+    fun chooseFlash(choice: FlashChoice) {
         flash = choice
         syncFlash()
     }
@@ -400,7 +400,7 @@ class VcamState(context: Context) {
         screen = AppScreen.Studio
     }
 
-    fun setOutputFormat(fmt: String) {
+    fun chooseOutputFormat(fmt: String) {
         outputFormat = fmt
     }
 

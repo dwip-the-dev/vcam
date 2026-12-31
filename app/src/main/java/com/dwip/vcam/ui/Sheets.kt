@@ -231,7 +231,7 @@ fun QuickSettingsSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: ()
                 SegmentedPill(
                     options = FlashChoice.entries.map { it.label },
                     selectedIndex = state.flash.ordinal,
-                    onSelect = { state.setFlash(FlashChoice.entries[it]) },
+                    onSelect = { state.chooseFlash(FlashChoice.entries[it]) },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = caps?.hasFlash == true && !state.isFront && !state.capturing
                 )
@@ -258,7 +258,7 @@ fun QuickSettingsSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: ()
                         "dng" -> 2
                         else -> 0
                     },
-                    onSelect = { state.setOutputFormat(listOf("jpeg", "png16", "dng")[it]) },
+                    onSelect = { state.chooseOutputFormat(listOf("jpeg", "png16", "dng")[it]) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -346,7 +346,7 @@ fun ModesSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Unit
                         "dng" -> 2
                         else -> 0
                     },
-                    onSelect = { state.setOutputFormat(listOf("jpeg", "png16", "dng")[it]) },
+                    onSelect = { state.chooseOutputFormat(listOf("jpeg", "png16", "dng")[it]) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
