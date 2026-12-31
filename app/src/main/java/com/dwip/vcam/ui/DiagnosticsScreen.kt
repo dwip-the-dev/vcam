@@ -1,0 +1,127 @@
+package com.dwip.vcam.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.dwip.vcam.VcamState
+import com.dwip.vcam.engine.NativeEngine
+import com.dwip.vcam.ui.theme.VcamLavender
+import com.dwip.vcam.ui.theme.VcamMuted
+import com.dwip.vcam.ui.theme.VcamSurfaceHigh
+import org.json.JSONObject
+
+private fun pretty(json: String): String = runCatching { JSONObject(json).toString(2) }.getOrDefault(json)
+
+@Composable
+fun DiagnosticsScreen(state: VcamState, onBack: () -> Unit) {
+    var refreshTick by remember { mutableStateOf(0) }
+    val caps = state.caps
+    val info = remember(refreshTick) { pretty(NativeEngine.safeEngineInfo()) }
+    val stats = remember(refreshTick, state.lastEngineStats) { pretty(state.lastEngineStats) }
+    val preset = state.activePreset
+
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White) }
+            Text("Engine Diagnostics", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.weight(1f))
+            IconButton(onClick = { refreshTick++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White) }
+        }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            DiagCard("Active preset") {
+                Text("${preset.name} (${preset.id})", color = VcamLavender, style = MaterialTheme.typography.titleMedium)
+                Mono("burst ${preset.burstFrames} / max-detail ${preset.maxDetailFrames} · JPEG ${preset.jpegQuality} · 4:4:4\n" +
+                    "LUT ${preset.lutFile} @ ${preset.lutStrength} · clarity ${preset.clarity} · sharpen ${preset.sharpen}\n" +
+                    "format override: ${state.outputFormat} · tier: ${state.tier.label} · zoom: ${"%.2f".format(state.zoom)}x (super-res)")
+            }
+            DiagCard("Active camera") {
+                if (caps == null) {
+                    Text("No camera characteristics yet", color = VcamMuted, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Mono(
+                        buildString {
+                            appendLine("id=${caps.cameraId} ${if (caps.isFront) "front" else "rear"} · ${caps.model}")
+                            appendLine("hardwareLevel=${caps.hardwareLevel} (3=FULL) · orientation=${caps.sensorOrientation}°")
+                            appendLine("activeArray=${caps.activeArray.width()}x${caps.activeArray.height()} · CFA index=${caps.cfaIndex} (0=RGGB)")
+                            appendLine("RAW=${caps.supportsRaw} (${caps.rawWidth}x${caps.rawHeight}) · YUV=${caps.yuvWidth}x${caps.yuvHeight}")
+                            appendLine("black=${caps.blackLevel} white=${caps.whiteLevel} · ISO ${caps.isoMin}..${caps.isoMax}")
+                            appendLine("exposure ${caps.exposureMinNs / 1000}µs..${caps.exposureMaxNs / 1_000_000}ms · OIS=${caps.hasOis} · flash=${caps.hasFlash}")
+                            appendLine("lens ${caps.focalLength}mm f/${caps.aperture} · sensor ${"%.2f".format(caps.sensorWidthMm)}x${"%.2f".format(caps.sensorHeightMm)}mm")
+                            appendLine("AE step=${caps.aeStep} EV · AF modes=${caps.afModes} · minFocus=${caps.minFocusDistance}D")
+                            append("ids: rear=${caps.rearId} front=${caps.frontId}")
+                        }
+                    )
+                }
+            }
+            DiagCard("Last capture") {
+                if (stats.trim() == "{}") {
+                    Text("No capture finished yet this session", color = VcamMuted, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Mono(stats)
+                }
+                val lo = state.lastOutcome
+                if (lo != null) {
+                    Spacer(Modifier.padding(top = 4.dp))
+                    Mono("saved: ${lo.displayName} · ${lo.format} · wall ${lo.totalMs} ms")
+                }
+            }
+            DiagCard("Native engine (JNI)") {
+                Mono(info)
+            }
+            DiagCard("Notes") {
+                Mono(
+                    "Rear path: RAW10 4096x3072 burst → f16 streaming merge (≤30 frames) → denoise → colour → encoder.\n" +
+                        "Front path: single YUV_420_888 frame, no RAW/burst, natural XML, automatic fallback to rear on any error.\n" +
+                        "50MP remosaic is a vivo-private sensor mode; third-party Camera2 sees max 4096x3072. Super-res zoom reconstructs a full-resolution grid from sub-pixel aligned frames."
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagCard(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(VcamSurfaceHigh).padding(14.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = Color.White)
+        Spacer(Modifier.padding(top = 4.dp))
+        content()
+    }
+}
+
+@Composable
+private fun Mono(text: String) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    }
+}

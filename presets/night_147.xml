@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vcam_preset version="1" id="night_147" name="Night 147">
+  <capture mode="night" burst_frames="8" max_detail_frames="24" zsl="false" awb="true" jw="true" exposure_bias_ev="0.0" raw="auto" front="natural"/>
+  <denoise luma="0.55" chroma="0.75" iso_ramp_start="1600.0" iso_ramp_end="9600.0" temporal="0.85" deghost="1.2"/>
+  <tone exposure_ev="0.18" contrast="0.1" highlights="-0.45" shadows="0.34" blacks="-0.06" whites="0.0" shoulder="0.82"/>
+  <white_balance temperature="-0.06" tint="0.02"/>
+  <color vibrance="0.12" saturation="0.02">
+    <ccm r00="1.03" r01="-0.02" r02="-0.01" r10="-0.01" r11="1.02" r12="-0.01" r20="0.0" r21="-0.03" r22="1.05"/>
+    <hsl red_hue="0.0" red_sat="0.0" red_lum="0.0" orange_hue="-0.02" orange_sat="0.16" orange_lum="0.06" yellow_hue="0.0" yellow_sat="0.06" yellow_lum="0.02" green_hue="0.0" green_sat="0.02" green_lum="0.0" aqua_hue="0.0" aqua_sat="0.08" aqua_lum="0.0" blue_hue="-0.12" blue_sat="0.1" blue_lum="-0.03" purple_hue="0.0" purple_sat="0.0" purple_lum="0.0" magenta_hue="0.0" magenta_sat="0.0" magenta_lum="0.0"/>
+  </color>
+  <tone_curve>
+    <point x="0.0" y="0.0"/>
+    <point x="0.2" y="0.19"/>
+    <point x="0.5" y="0.53"/>
+    <point x="0.8" y="0.84"/>
+    <point x="1.0" y="1.0"/>
+  </tone_curve>
+  <effects halation="0.22" halation_threshold="0.78" halation_radius="22.0"/>
+  <detail sharpen="0.45" radius="1.2" clarity="0.12"/>
+  <lut file="none" strength="0.0"/>
+  <output format="jpeg" jpeg_quality="98" chroma_444="true"/>
+</vcam_preset>

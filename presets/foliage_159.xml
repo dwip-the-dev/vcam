@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vcam_preset version="1" id="foliage_159" name="Foliage 159">
+  <capture mode="day" burst_frames="5" max_detail_frames="15" zsl="true" awb="true" jw="true" exposure_bias_ev="0.0" raw="auto" front="natural"/>
+  <denoise luma="0.25" chroma="0.45" iso_ramp_start="1600.0" iso_ramp_end="9600.0" temporal="0.6" deghost="1.0"/>
+  <tone exposure_ev="0.05" contrast="0.2" highlights="-0.2" shadows="0.12" blacks="-0.06" whites="0.06" shoulder="0.86"/>
+  <white_balance temperature="-0.03" tint="0.0"/>
+  <color vibrance="0.2" saturation="0.04">
+    <ccm r00="1.04" r01="-0.03" r02="-0.01" r10="-0.03" r11="1.07" r12="-0.02" r20="-0.01" r21="-0.04" r22="1.08"/>
+    <hsl red_hue="0.0" red_sat="0.0" red_lum="0.0" orange_hue="0.0" orange_sat="0.06" orange_lum="0.02" yellow_hue="-0.06" yellow_sat="0.08" yellow_lum="0.02" green_hue="0.1" green_sat="0.22" green_lum="-0.05" aqua_hue="0.04" aqua_sat="0.12" aqua_lum="0.0" blue_hue="-0.1" blue_sat="0.08" blue_lum="-0.04" purple_hue="0.0" purple_sat="0.0" purple_lum="0.0" magenta_hue="0.0" magenta_sat="0.0" magenta_lum="0.0"/>
+  </color>
+  <tone_curve>
+    <point x="0.0" y="0.0"/>
+    <point x="0.25" y="0.22"/>
+    <point x="0.5" y="0.5"/>
+    <point x="0.75" y="0.78"/>
+    <point x="1.0" y="1.0"/>
+  </tone_curve>
+  <effects halation="0.05" halation_threshold="0.88" halation_radius="14.0"/>
+  <detail sharpen="0.72" radius="1.0" clarity="0.22"/>
+  <lut file="none" strength="0.0"/>
+  <output format="jpeg" jpeg_quality="97" chroma_444="true"/>
+</vcam_preset>

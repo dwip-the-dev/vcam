@@ -1,0 +1,145 @@
+name: Build vcam (Rust+C engine + Android APK)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: vcam-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Engine tests, CLI presets & benchmark (x86_64)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: cargo test (release)
+        run: cargo test --release
+
+      - name: Build CLI + validate every bundled preset
+        run: |
+          cargo build --release --bin vcam_cli
+          for f in ../presets/*.xml; do
+            ./target/release/vcam_cli validate --preset "$f" > /dev/null
+            echo "valid preset: $f"
+          done
+
+      - name: Grade reference scene with every preset + benchmark
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/vcam_out
+          for f in ../presets/*.xml; do
+            name=$(basename "$f" .xml)
+            ./target/release/vcam_cli grade --input ../image.png --preset "$f" \
+              --lut-dir ../presets/luts --output "/tmp/vcam_out/${name}.jpg" --quality 96
+          done
+          ./target/release/vcam_cli benchmark --input ../image.png \
+            --preset ../presets/iphone14_ultra_pixel.xml --lut-dir ../presets/luts \
+            --iterations 3 --max-dim 1200 --json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vcam-cli-linux-x64
+          path: engine/target/release/vcam_cli
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vcam-cli-graded-samples
+          path: /tmp/vcam_out
+
+  neon:
+    name: NEON kernels cross-test (aarch64 via qemu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install aarch64 cross toolchain + qemu-user
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Run the engine test-suite on the real NEON code paths
+        working-directory: engine
+        env:
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: cargo test --release --target aarch64-unknown-linux-gnu -- --test-threads=1
+
+  android:
+    name: Android debug APK (arm64-v8a JNI + Compose M3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages, NDK & Rust android target
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build Rust + C/NEON engine for arm64-v8a
+        working-directory: engine
+        run: |
+          cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
+          ls -la ../app/src/main/jniLibs/arm64-v8a/
+          file ../app/src/main/jniLibs/arm64-v8a/libvcam_engine.so || true
+
+      - name: Build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK + native library
+        run: |
+          mkdir -p artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/vcam-debug.apk
+          cp app/src/main/jniLibs/arm64-v8a/libvcam_engine.so artifacts/libvcam_engine-arm64-v8a.so
+          ls -la artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vcam-debug-apk
+          path: artifacts/
