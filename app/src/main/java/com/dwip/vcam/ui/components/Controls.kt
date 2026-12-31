@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -164,7 +166,7 @@ fun SegmentedPill(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (selected) {
                         Icon(
-                            androidx.compose.material.icons.Icons.Rounded.Check,
+                            Icons.Rounded.Check,
                             contentDescription = null,
                             tint = fg,
                             modifier = Modifier.size(14.dp)

@@ -19,8 +19,8 @@ sealed class ImportOutcome {
  * Loads, saves, imports and exports vcam XML presets and .cube LUTs.
  *
  * Storage layout:
- *  - app-private: filesDir/presets/*.xml (active working set), filesDir/luts/*.cube
- *  - user-visible export: /sdcard/DCIM/vcam/presets/*.xml via MediaStore
+ *  - app-private: filesDir/presets (XML files, active working set), filesDir/luts (.cube)
+ *  - user-visible export: DCIM/vcam/presets via MediaStore
  *  - adb-friendly drop folder: /sdcard/Android/data/com.dwip.vcam/files/presets/
  */
 class XmlPresetRepository(private val context: Context) {

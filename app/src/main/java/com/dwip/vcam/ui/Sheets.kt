@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,6 +85,7 @@ private fun SheetHeader(title: String, subtitle: String? = null, onClose: () -> 
 // ---------------------------------------------------------------------------
 // Preset switcher sheet
 // ---------------------------------------------------------------------------
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PresetSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -205,6 +208,7 @@ private fun PresetRow(preset: Preset, selected: Boolean, onClick: () -> Unit) {
 // ---------------------------------------------------------------------------
 // Quick settings sheet (mirrors the reference mockup's right screen)
 // ---------------------------------------------------------------------------
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickSettingsSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Unit, onOpenDiagnostics: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -318,6 +322,7 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChang
 // ---------------------------------------------------------------------------
 // "Modes" drawer: lean hub for Preset Studio, capture format, diagnostics
 // ---------------------------------------------------------------------------
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModesSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Unit, onOpenDiagnostics: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -186,19 +187,21 @@ fun CameraScreen(state: VcamState) {
                 }
                 // tap-to-focus layer
                 Box(
-                    Modifier.fillMaxSize().pointerInputTap { tap ->
-                        val w = this.size.width.toFloat().coerceAtLeast(1f)
-                        val h = this.size.height.toFloat().coerceAtLeast(1f)
-                        var nx = (tap.x / w).coerceIn(0f, 1f)
-                        val ny = (tap.y / h).coerceIn(0f, 1f)
-                        if (state.isFront) nx = 1f - nx
-                        state.controller.focusAt(nx, ny)
-                        focusPoint = tap
-                        focusSeq++
-                        val seq = focusSeq
-                        scope.launch {
-                            delay(1400)
-                            if (focusSeq == seq) focusPoint = null
+                    Modifier.fillMaxSize().pointerInput(Unit) {
+                        detectTapGestures { tap ->
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            var nx = (tap.x / w).coerceIn(0f, 1f)
+                            val ny = (tap.y / h).coerceIn(0f, 1f)
+                            if (state.isFront) nx = 1f - nx
+                            state.controller.focusAt(nx, ny)
+                            focusPoint = tap
+                            focusSeq++
+                            val seq = focusSeq
+                            scope.launch {
+                                delay(1400)
+                                if (focusSeq == seq) focusPoint = null
+                            }
                         }
                     }
                 )
@@ -477,20 +480,6 @@ private fun VcamState.modeDropdownIcon() = when (mode) {
     ShootingMode.Portrait -> Icons.Rounded.Person
     ShootingMode.Camera -> Icons.Rounded.AutoAwesome
     ShootingMode.Video -> Icons.Rounded.Videocam
-}
-
-/** Wrapper around detectTapGestures with access to the layout size. */
-private fun Modifier.pointerInputTap(onTap: androidx.compose.ui.input.pointer.PointerInputScope.(Offset) -> Unit): Modifier =
-    this.then(
-        Modifier.pointerInputCompat { tap -> onTap(tap) }
-    )
-
-private fun Modifier.pointerInputCompat(onTap: androidx.compose.ui.input.pointer.PointerInputScope.(Offset) -> Unit): Modifier {
-    return this.then(
-        androidx.compose.ui.input.pointer.pointerInput(Unit) {
-            detectTapGestures { offset -> onTap(offset) }
-        }
-    )
 }
 
 @Composable

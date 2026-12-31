@@ -244,8 +244,9 @@ class Camera2Controller(
         val supportsRaw = !isFront && caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) && rawMax != null
         val yuvMax = yuvSizes.filter { it.width.toLong() * it.height <= 9_000_000L }.maxByOrNull { it.width.toLong() * it.height }
             ?: yuvSizes.maxByOrNull { it.width.toLong() * it.height }
-        val black = chars.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let {
-            (it.red + it.greenEven + it.greenOdd + it.blue) / 4f
+        val black = chars.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let { blp ->
+            (blp.getOffsetForIndex(0, 0) + blp.getOffsetForIndex(1, 0) +
+                blp.getOffsetForIndex(0, 1) + blp.getOffsetForIndex(1, 1)) / 4f
         } ?: 64f
         val white = (chars.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023).toFloat()
         val cfaRaw = chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) ?: 1
@@ -749,7 +750,12 @@ class Camera2Controller(
             Thread.sleep(20)
             waited++
         }
-        val ccm = lastResult?.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.elements ?: floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        val ccmTransform = lastResult?.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)
+        val ccm = if (ccmTransform != null) {
+            val arr = FloatArray(9)
+            ccmTransform.getElements(arr)
+            arr
+        } else floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
         val bracket = job.plan.bracket && manual.iso == null && manual.exposureNs == null
         var handle = 0L
         try {
