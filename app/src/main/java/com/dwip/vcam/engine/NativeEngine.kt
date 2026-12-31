@@ -30,8 +30,8 @@ object NativeEngine {
         wbR: Float, wbG: Float, wbB: Float
     ): Int
 
-    /** Consumes the session handle (do not use it afterwards). */
-    external fun nativeBurstFinish(handle: Long, format: String, jpegQuality: Int): ByteArray
+    /** Consumes the session handle (do not use it afterwards). rotateCw = quarter turns clockwise for upright output. */
+    external fun nativeBurstFinish(handle: Long, format: String, jpegQuality: Int, rotateCw: Int): ByteArray
     external fun nativeBurstDestroy(handle: Long)
 
     external fun nativeProcessRearBurst(
@@ -44,7 +44,7 @@ object NativeEngine {
     external fun nativeProcessFrontYuv(
         y: ByteArray, u: ByteArray, v: ByteArray,
         width: Int, height: Int, yStride: Int,
-        presetXml: String, lutDir: String, quality: Int
+        presetXml: String, lutDir: String, quality: Int, rotateCw: Int
     ): ByteArray
 
     external fun nativePreviewCreate(image: ByteArray, maxDim: Int): Long

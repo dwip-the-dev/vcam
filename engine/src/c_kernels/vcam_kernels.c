@@ -597,3 +597,59 @@ void vcam_blur_v(const float *src, float *dst, int w, int h, const float *kernel
         }
     }
 }
+
+/* ------------------------------------------------------------------ */
+/* Fast running-sum box blur (O(1) per pixel)                          */
+/* ------------------------------------------------------------------ */
+void vcam_box_blur_h(const float *src, float *dst, int w, int h, int radius) {
+    if (radius < 1 || w <= 0 || h <= 0) {
+        if (src != dst) memcpy(dst, src, sizeof(float) * (size_t)w * (size_t)h);
+        return;
+    }
+    float inv = 1.0f / (float)(2 * radius + 1);
+    for (int y = 0; y < h; y++) {
+        const float *s = src + (size_t)y * w;
+        float *d = dst + (size_t)y * w;
+        float sum = 0.0f;
+        for (int k = -radius; k <= radius; k++) {
+            int idx = k < 0 ? 0 : (k >= w ? w - 1 : k);
+            sum += s[idx];
+        }
+        for (int x = 0; x < w; x++) {
+            d[x] = sum * inv;
+            int out_idx = x - radius;
+            int in_idx = x + radius + 1;
+            if (out_idx < 0) out_idx = 0;
+            if (in_idx >= w) in_idx = w - 1;
+            sum += s[in_idx] - s[out_idx];
+        }
+    }
+}
+
+void vcam_box_blur_v(const float *src, float *dst, int w, int h, int radius) {
+    if (radius < 1 || w <= 0 || h <= 0) {
+        if (src != dst) memcpy(dst, src, sizeof(float) * (size_t)w * (size_t)h);
+        return;
+    }
+    float inv = 1.0f / (float)(2 * radius + 1);
+    float *colsum = (float *)malloc(sizeof(float) * (size_t)w);
+    if (!colsum) return;
+    for (int x = 0; x < w; x++) {
+        float sum = 0.0f;
+        for (int k = -radius; k <= radius; k++) {
+            int yy = k < 0 ? 0 : (k >= h ? h - 1 : k);
+            sum += src[(size_t)yy * w + x];
+        }
+        colsum[x] = sum;
+    }
+    for (int y = 0; y < h; y++) {
+        float *d = dst + (size_t)y * w;
+        for (int x = 0; x < w; x++) d[x] = colsum[x] * inv;
+        int out_y = y - radius; if (out_y < 0) out_y = 0;
+        int in_y = y + radius + 1; if (in_y >= h) in_y = h - 1;
+        const float *ro = src + (size_t)out_y * w;
+        const float *ri = src + (size_t)in_y * w;
+        for (int x = 0; x < w; x++) colsum[x] += ri[x] - ro[x];
+    }
+    free(colsum);
+}

@@ -222,6 +222,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeBurstFinish<
     handle: jlong,
     format: JString<'local>,
     jpeg_quality: jint,
+    rotate_cw: jint,
 ) -> jbyteArray {
     if handle == 0 {
         throw(&mut env, "invalid session handle");
@@ -234,6 +235,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeBurstFinish<
             format: if fmt.trim().is_empty() { "jpeg".to_string() } else { fmt },
             jpeg_quality: jpeg_quality.clamp(60, 100) as u32,
             chroma_444: true,
+            rotate_cw: rotate_cw.max(0) as u32,
         };
         let fin = session.finish(opts)?;
         crate::timing::vcam_log(&format!(
@@ -357,6 +359,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeProcessFront
     preset_xml: JString<'local>,
     lut_dir: JString<'local>,
     quality: jint,
+    rotate_cw: jint,
 ) -> jbyteArray {
     let res = catch_unwind(AssertUnwindSafe(|| -> Result<Vec<u8>, String> {
         let yv = env.convert_byte_array(&y).map_err(|e| format!("y plane: {e}"))?;
@@ -367,7 +370,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeProcessFront
         process_front_yuv(
             &yv, &uv, &vv,
             width.max(0) as usize, height.max(0) as usize, y_stride.max(0) as usize,
-            &xml, lut.as_deref(), quality.clamp(60, 100) as u32,
+            &xml, lut.as_deref(), quality.clamp(60, 100) as u32, rotate_cw.max(0) as u32,
         )
     }));
     match res {

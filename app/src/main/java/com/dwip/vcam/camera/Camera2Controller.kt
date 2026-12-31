@@ -805,7 +805,7 @@ class Camera2Controller(
             if (acceptedCount == 0) throw IOException("no usable frames")
             main.post { listener.onCaptureProgress(0.82f, "Fusing burst • colour science") }
             handleOwned = false // finish() consumes the handle even on error
-            val outBytes = NativeEngine.nativeBurstFinish(handle, job.plan.format, job.quality)
+            val outBytes = NativeEngine.nativeBurstFinish(handle, job.plan.format, job.quality, displayRotationTurns())
             completeCapture(outBytes, job.plan.format)
         } catch (t: Throwable) {
             Log.w(TAG, "RAW capture failed: ${t.message}")
@@ -830,9 +830,15 @@ class Camera2Controller(
                 val targets = listOfNotNull(previewSurface, captureReader?.surface)
                 if (captureReader == null) throw IllegalStateException("reader closed")
                 val requests = ArrayList<CaptureRequest>(count)
+                val manualExp = manual.iso != null || manual.exposureNs != null
                 for (i in 0 until count) {
                     val b = buildRequest(CameraDevice.TEMPLATE_STILL_CAPTURE, targets)
                     b.set(CaptureRequest.CONTROL_AWB_LOCK, true)
+                    if (!bracket && !manualExp) {
+                        // Freeze AE across the burst so every RAW frame shares one exposure
+                        // (consistent temporal statistics, no accidental exposure fusion).
+                        b.set(CaptureRequest.CONTROL_AE_LOCK, true)
+                    }
                     if (bracket) {
                         val ev = when {
                             i == 0 -> 0.0
@@ -889,6 +895,9 @@ class Camera2Controller(
             it.value
         }
     }
+
+    /** Quarter turns clockwise required to make the sensor image upright. */
+    private fun displayRotationTurns(): Int = (((currentCaps?.sensorOrientation ?: 90) / 90) % 4)
 
     private fun extractMeta(res: TotalCaptureResult?): FrameMeta {
         val iso = (res?.get(CaptureResult.SENSOR_SENSITIVITY) ?: 100).toFloat()
@@ -973,7 +982,7 @@ class Camera2Controller(
                 val u = densePlane(planes[1], uw, uh, 2, 2)
                 val v = densePlane(planes[2], uw, uh, 2, 2)
                 main.post { listener.onCaptureProgress(0.55f, "Processing YUV frame") }
-                val outBytes = NativeEngine.nativeProcessFrontYuv(y, u, v, w, h, w, job.presetXml, lutDirProvider(), job.quality)
+                val outBytes = NativeEngine.nativeProcessFrontYuv(y, u, v, w, h, w, job.presetXml, lutDirProvider(), job.quality, displayRotationTurns())
                 completeCapture(outBytes, "jpeg")
             } finally {
                 runCatching { img.close() }

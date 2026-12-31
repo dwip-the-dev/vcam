@@ -87,6 +87,11 @@ void vcam_bilateral_v(const float *src, const float *guide, const float *sigma_m
 void vcam_blur_h(const float *src, float *dst, int w, int h, const float *kernel, int radius);
 void vcam_blur_v(const float *src, float *dst, int w, int h, const float *kernel, int radius);
 
+/* O(1)-per-pixel running-sum box blur (edges clamped). Three alternating passes
+ * approximate a Gaussian and are used for halation / clarity on 12.5MP frames. */
+void vcam_box_blur_h(const float *src, float *dst, int w, int h, int radius);
+void vcam_box_blur_v(const float *src, float *dst, int w, int h, int radius);
+
 #ifdef __cplusplus
 }
 #endif

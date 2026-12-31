@@ -22,6 +22,7 @@ pub fn process_front_yuv(
     preset_xml: &str,
     lut_dir: Option<&str>,
     quality: u32,
+    rotate_cw: u32,
 ) -> Result<Vec<u8>, String> {
     if width < 16 || height < 16 || width > 8192 || height > 8192 {
         return Err(format!("invalid front frame size {width}x{height}"));
@@ -90,6 +91,11 @@ pub fn process_front_yuv(
         vcam_ycc_to_rgb(r, g, b, r, g, b, n);
     }
     drop(tmp);
+
+    // --- upright rotation according to sensor orientation ---
+    if rotate_cw % 4 != 0 {
+        rgb = crate::merge::rotate_rgb_cw(&rgb, rotate_cw % 4);
+    }
 
     // --- colour pipeline (natural, clean) ---
     let mut timings = crate::timing::Timings::default();

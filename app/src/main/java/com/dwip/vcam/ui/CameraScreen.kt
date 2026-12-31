@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -210,7 +211,7 @@ fun CameraScreen(state: VcamState) {
                 Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 10.dp)) {
                     Spacer(Modifier.height(6.dp))
                     // ----- Row 1: mode dropdown / XML pill / status badge / settings -----
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Box {
                             OverlayPill(
                                 text = state.modeDropdownLabel(),
@@ -251,7 +252,7 @@ fun CameraScreen(state: VcamState) {
                             text = "XML: ${state.activePreset.name}",
                             icon = Icons.Rounded.Tune,
                             onClick = { showPresetSheet = true },
-                            modifier = Modifier.widthIn(max = 148.dp),
+                            modifier = Modifier.widthIn(max = 118.dp),
                             contentDescription = "XML preset"
                         )
                         OverlayPill(
@@ -260,7 +261,6 @@ fun CameraScreen(state: VcamState) {
                                 state.caps?.supportsRaw == true -> "RAW"
                                 else -> "YUV"
                             },
-                            icon = Icons.Rounded.PhotoCamera,
                             active = !state.isFront && state.caps?.supportsRaw == true,
                             contentDescription = "Sensor stream"
                         )
@@ -568,8 +568,9 @@ private fun rememberHorizonAngle(enabled: Boolean): Float {
             private val r = FloatArray(9)
             override fun onSensorChanged(event: SensorEvent) {
                 SensorManager.getRotationMatrixFromVector(r, event.values)
-                // world-up projected onto the device screen plane (x: R[2], y: R[5])
-                val raw = Math.toDegrees(atan2(r[2].toDouble(), r[5].toDouble())).toFloat()
+                // World-up vector in device coordinates is the 3rd row of R^T, i.e. (R[6], R[7], R[8]).
+                // Projecting it on the screen plane (x, y) gives the in-plane roll.
+                val raw = Math.toDegrees(atan2(r[6].toDouble(), r[7].toDouble())).toFloat()
                 angle = angle * 0.82f + raw * 0.18f
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -584,7 +585,7 @@ private fun rememberHorizonAngle(enabled: Boolean): Float {
 private fun ModeStrip(state: VcamState, onModesClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val canSwitch = !state.capturing
@@ -616,7 +617,7 @@ private fun ModeTab(label: String, selected: Boolean, onClick: () -> Unit) {
             .clip(RoundedCornerShape(50))
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -637,7 +638,7 @@ private fun ManualRailHost(state: VcamState, modifier: Modifier = Modifier) {
                 .clip(RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp))
                 .background(Color.Black.copy(alpha = 0.55f))
                 .clickable { state.manualRailOpen = !state.manualRailOpen }
-                .padding(horizontal = 6.dp, vertical = 10.dp),
+                .padding(horizontal = 4.dp, vertical = 18.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -645,8 +646,7 @@ private fun ManualRailHost(state: VcamState, modifier: Modifier = Modifier) {
                 color = if (state.manualRailOpen) VcamLavender else Color.White.copy(alpha = 0.85f),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(14.dp)
+                modifier = Modifier.rotate(90f)
             )
         }
         AnimatedVisibility(visible = state.manualRailOpen) {

@@ -255,7 +255,7 @@ fn cmd_burst(a: &Args) -> Result<(), String> {
     }
     let t_add = now_ms() - t0;
     let t1 = now_ms();
-    let fin = session.finish(OutputOptions { format, jpeg_quality: quality, chroma_444: true })?;
+    let fin = session.finish(OutputOptions { format, jpeg_quality: quality, chroma_444: true, rotate_cw: 0 })?;
     let t_finish = now_ms() - t1;
     std::fs::write(output, &fin.bytes).map_err(|e| format!("cannot write {output}: {e}"))?;
     println!("merged {} frames -> {} ({}x{}, {} bytes, sharpest frame #{}, bracket={})", used_metas.len(), output, fin.width, fin.height, fin.bytes.len(), fin.sharpest_frame, fin.bracket_mode);
@@ -286,7 +286,7 @@ fn cmd_dng(a: &Args) -> Result<(), String> {
             let meta = FrameMeta { iso: a.f32("iso", 100.0), exposure_ns: a.f32("exposure-ns", 10_000_000.0), wb: cfa.wb };
             let rep = s.add_frame(&raw_le, meta)?;
             println!("DNG CFA {}x{} cfa={} black={} white={} wb={:?} frame={:?}", cfa.width, cfa.height, cfa.cfa, cfa.black, cfa.white, cfa.wb, rep.status);
-            s.finish(OutputOptions { format, jpeg_quality: quality, chroma_444: true })?.bytes
+            s.finish(OutputOptions { format, jpeg_quality: quality, chroma_444: true, rotate_cw: 0 })?.bytes
         }
         DngImage::Linear(l) => {
             let mut img = vcam_engine::color::PlanarRgb { w: l.width, h: l.height, r: l.r, g: l.g, b: l.b };

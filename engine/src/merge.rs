@@ -33,6 +33,14 @@ pub struct OutputOptions {
     pub format: String,
     pub jpeg_quality: u32,
     pub chroma_444: bool,
+    /// Clockwise display rotation in quarter turns (0..3), e.g. 1 for a 90° sensor.
+    pub rotate_cw: u32,
+}
+
+impl Default for OutputOptions {
+    fn default() -> Self {
+        Self { format: "jpeg".into(), jpeg_quality: 97, chroma_444: true, rotate_cw: 0 }
+    }
 }
 
 impl OutputOptions {
@@ -41,6 +49,54 @@ impl OutputOptions {
             format: preset.output.format.clone(),
             jpeg_quality: preset.output.jpeg_quality,
             chroma_444: preset.output.chroma_444,
+            rotate_cw: 0,
+        }
+    }
+}
+
+/// Rotate planar RGB clockwise by `turns` quarter turns.
+pub fn rotate_rgb_cw(src: &PlanarRgb, turns: u32) -> PlanarRgb {
+    let (w, h) = (src.w, src.h);
+    match turns % 4 {
+        0 => src.clone(),
+        1 => {
+            // 90° CW: dest(dx, dy) = src(sx = dy, sy = h - 1 - dx), out dims h x w
+            let mut out = PlanarRgb::new(h, w);
+            for dy in 0..h {
+                for dx in 0..w {
+                    let si = (h - 1 - dx) * w + dy;
+                    let di = dy * w + dx;
+                    out.r[di] = src.r[si];
+                    out.g[di] = src.g[si];
+                    out.b[di] = src.b[si];
+                }
+            }
+            out
+        }
+        2 => {
+            let mut out = PlanarRgb::new(w, h);
+            let n = w * h;
+            for i in 0..n {
+                let si = n - 1 - i;
+                out.r[i] = src.r[si];
+                out.g[i] = src.g[si];
+                out.b[i] = src.b[si];
+            }
+            out
+        }
+        _ => {
+            // 270° CW: dest(dx, dy) = src(sx = w - 1 - dy, sy = dx), out dims h x w
+            let mut out = PlanarRgb::new(h, w);
+            for dy in 0..h {
+                for dx in 0..w {
+                    let si = dx * w + (w - 1 - dy);
+                    let di = dy * w + dx;
+                    out.r[di] = src.r[si];
+                    out.g[di] = src.g[si];
+                    out.b[di] = src.b[si];
+                }
+            }
+            out
         }
     }
 }
@@ -543,6 +599,13 @@ impl BurstSession {
         let t2 = now_ms();
         self.timings.denoise_ms = t2 - t1;
 
+        // ---- 3b. upright display rotation (sensor orientation) ----
+        if out.rotate_cw % 4 != 0 {
+            rgb = rotate_rgb_cw(&rgb, out.rotate_cw % 4);
+        }
+        let crop_w = rgb.w;
+        let crop_h = rgb.h;
+
         // ---- 4. colour science (JPEG / PNG16) or linear master (DNG) ----
         let fmt = match out.format.to_ascii_lowercase().as_str() {
             "png16" | "png" => "png16".to_string(),
@@ -756,7 +819,7 @@ mod tests {
         let raw_b = synth_raw(w, h, 0, (1.3, -0.7), 100.0, 10_000_000.0, 6);
         s.add_frame_u16(&raw, FrameMeta { iso: 100.0, exposure_ns: 10_000_000.0, wb: [1.0; 3] }).unwrap();
         s.add_frame_u16(&raw_b, FrameMeta { iso: 100.0, exposure_ns: 10_000_000.0, wb: [1.0; 3] }).unwrap();
-        let fin = s.finish(OutputOptions { format: "png16".into(), jpeg_quality: 95, chroma_444: true }).unwrap();
+        let fin = s.finish(OutputOptions { format: "png16".into(), jpeg_quality: 95, chroma_444: true, rotate_cw: 0 }).unwrap();
         assert_eq!((fin.width, fin.height), (w, h));
         assert_eq!(&fin.bytes[0..8], b"\x89PNG\r\n\x1a\n");
         // 4x zoom: output density capped at 2x sensor ROI -> half resolution
@@ -764,12 +827,12 @@ mod tests {
         c4.zoom = 4.0;
         let mut s4 = BurstSession::new(c4).unwrap();
         s4.add_frame_u16(&raw, FrameMeta { iso: 100.0, exposure_ns: 10_000_000.0, wb: [1.0; 3] }).unwrap();
-        let fin4 = s4.finish(OutputOptions { format: "jpeg".into(), jpeg_quality: 95, chroma_444: true }).unwrap();
+        let fin4 = s4.finish(OutputOptions { format: "jpeg".into(), jpeg_quality: 95, chroma_444: true, rotate_cw: 0 }).unwrap();
         assert_eq!((fin4.width, fin4.height), (100, 80));
         // DNG master
         let mut s = BurstSession::new(cfg(w, h, Preset::default())).unwrap();
         s.add_frame_u16(&raw, FrameMeta { iso: 100.0, exposure_ns: 10_000_000.0, wb: [1.0; 3] }).unwrap();
-        let fin = s.finish(OutputOptions { format: "dng".into(), jpeg_quality: 95, chroma_444: true }).unwrap();
+        let fin = s.finish(OutputOptions { format: "dng".into(), jpeg_quality: 95, chroma_444: true, rotate_cw: 0 }).unwrap();
         match decode_dng(&fin.bytes).unwrap() {
             DngImage::Linear(l) => {
                 assert_eq!((l.width, l.height), (w, h));

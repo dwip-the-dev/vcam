@@ -50,6 +50,8 @@ extern "C" {
     );
     pub fn vcam_blur_h(src: *const c_float, dst: *mut c_float, w: c_int, h: c_int, kernel: *const c_float, radius: c_int);
     pub fn vcam_blur_v(src: *const c_float, dst: *mut c_float, w: c_int, h: c_int, kernel: *const c_float, radius: c_int);
+    pub fn vcam_box_blur_h(src: *const c_float, dst: *mut c_float, w: c_int, h: c_int, radius: c_int);
+    pub fn vcam_box_blur_v(src: *const c_float, dst: *mut c_float, w: c_int, h: c_int, radius: c_int);
 }
 
 /// RAII wrapper for f16 image planes.

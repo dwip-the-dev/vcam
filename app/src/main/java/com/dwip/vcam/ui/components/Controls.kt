@@ -80,7 +80,7 @@ fun OverlayPill(
                 if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
             )
             .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
-            .padding(horizontal = 13.dp),
+            .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
