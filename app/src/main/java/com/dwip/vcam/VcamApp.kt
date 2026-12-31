@@ -42,7 +42,7 @@ import com.dwip.vcam.ui.CameraScreen
 import com.dwip.vcam.ui.DiagnosticsScreen
 import com.dwip.vcam.ui.PresetStudioScreen
 import com.dwip.vcam.ui.ViewerScreen
-import com.dwip.vcam.ui.components.PermissionScreen
+import com.dwip.vcam.ui.PermissionScreen
 import com.dwip.vcam.ui.theme.VcamTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

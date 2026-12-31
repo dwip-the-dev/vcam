@@ -752,8 +752,9 @@ class Camera2Controller(
         }
         val ccmTransform = lastResult?.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)
         val ccm = if (ccmTransform != null) {
+            // ColorSpaceTransform is row-major: element(column, row) -> row * 3 + column
             val arr = FloatArray(9)
-            ccmTransform.getElements(arr)
+            for (row in 0..2) for (col in 0..2) arr[row * 3 + col] = ccmTransform.getElement(col, row)
             arr
         } else floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
         val bracket = job.plan.bracket && manual.iso == null && manual.exposureNs == null
