@@ -143,7 +143,7 @@ fn decode_jpeg_rgb8(bytes: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
         }
         jpeg_decoder::PixelFormat::L16 => {
             let mut v = Vec::with_capacity(w * h * 3);
-            for ch in pixels.chunks_exact(2) {
+            for ch in pixels.as_chunks::<2>().0 {
                 let p = ((ch[0] as u16 + ch[1] as u16) / 2) as u8;
                 v.extend_from_slice(&[p, p, p]);
             }
@@ -151,7 +151,7 @@ fn decode_jpeg_rgb8(bytes: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
         }
         jpeg_decoder::PixelFormat::CMYK32 => {
             let mut v = Vec::with_capacity(w * h * 3);
-            for ch in pixels.chunks_exact(4) {
+            for ch in pixels.as_chunks::<4>().0 {
                 // naive CMYK -> RGB (Adobe inverted CMYK handled by decoder)
                 let c = ch[0] as f32 / 255.0;
                 let m = ch[1] as f32 / 255.0;
@@ -183,7 +183,7 @@ fn decode_png_rgb8(bytes: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
         png::ColorType::Rgb => src.to_vec(),
         png::ColorType::Rgba => {
             let mut v = Vec::with_capacity(w * h * 3);
-            for px in src.chunks_exact(4) {
+            for px in src.as_chunks::<4>().0 {
                 v.extend_from_slice(&px[..3]);
             }
             v
@@ -197,7 +197,7 @@ fn decode_png_rgb8(bytes: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
         }
         png::ColorType::GrayscaleAlpha => {
             let mut v = Vec::with_capacity(w * h * 3);
-            for px in src.chunks_exact(2) {
+            for px in src.as_chunks::<2>().0 {
                 v.extend_from_slice(&[px[0], px[0], px[0]]);
             }
             v

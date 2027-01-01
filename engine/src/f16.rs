@@ -22,7 +22,7 @@ pub fn f32_to_f16(x: f32) -> u16 {
         let r = (mant + (1u32 << (shift - 1))) >> shift;
         return sign | r as u16;
     }
-    let mut exp = ((abs >> 23) & 0xFF) - 127 + 15;
+    let mut exp = (((abs >> 23) & 0xFF) as i32) - 127 + 15;
     let mant = abs & 0x007F_FFFF;
     if exp >= 31 {
         return sign | 0x7C00;

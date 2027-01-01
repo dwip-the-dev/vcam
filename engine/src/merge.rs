@@ -366,7 +366,7 @@ impl BurstSession {
         }
         // Copy into an aligned u16 buffer (25 MB for 12.5 MP).
         let mut raw16: Vec<u16> = Vec::with_capacity(n);
-        for ch in raw_bytes[..n * 2].chunks_exact(2) {
+        for ch in raw_bytes[..n * 2].as_chunks::<2>().0 {
             raw16.push(u16::from_le_bytes([ch[0], ch[1]]));
         }
         self.add_frame_u16(&raw16, meta)
@@ -600,7 +600,7 @@ impl BurstSession {
         self.timings.denoise_ms = t2 - t1;
 
         // ---- 3b. upright display rotation (sensor orientation) ----
-        if out.rotate_cw % 4 != 0 {
+        if !out.rotate_cw.is_multiple_of(4) {
             rgb = rotate_rgb_cw(&rgb, out.rotate_cw % 4);
         }
         let crop_w = rgb.w;

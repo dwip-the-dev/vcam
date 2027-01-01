@@ -93,7 +93,7 @@ pub fn process_front_yuv(
     drop(tmp);
 
     // --- upright rotation according to sensor orientation ---
-    if rotate_cw % 4 != 0 {
+    if !rotate_cw.is_multiple_of(4) {
         rgb = crate::merge::rotate_rgb_cw(&rgb, rotate_cw % 4);
     }
 

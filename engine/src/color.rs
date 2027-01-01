@@ -131,7 +131,7 @@ impl Lut3D {
                 data.push([vals[0], vals[1], vals[2]]);
             }
         }
-        if size < 2 || size > 129 {
+        if !(2..=129).contains(&size) {
             return Err(format!("invalid LUT_3D_SIZE {size} (expected 2..=129)"));
         }
         if data.len() != size * size * size {
@@ -773,7 +773,7 @@ pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str
         });
     }
     let t1 = now_ms();
-    if let Some(t) = timings.as_deref_mut() {
+    if let Some(t) = timings {
         t.color_ms += (t1 - t0).max(0.0);
         let _ = (t_tone, t_denoise_detail);
     }
