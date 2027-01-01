@@ -11,7 +11,7 @@
 use crate::align::{anisotropic_gaussian_weight, build_pyramid_from_raw, estimate_shift_coarse, estimate_shift_tiles, green_plane_f16, refine_shift_lk, structure_tensor, Pyramid, Shift};
 use crate::color::{grade_in_place, PlanarRgb};
 use crate::ffi::{
-    vcam_ccm_rgb_to_ycc, vcam_demosaic_accumulate_tile, vcam_ycc_to_rgb, F16Plane,
+    vcam_ccm_rgb_to_ycc, vcam_ycc_to_rgb, F16Plane,
 };
 use crate::f16::f16_to_f32;
 use crate::imageio::{encode_jpeg_planes, encode_png16_planes};
@@ -215,6 +215,58 @@ fn gain_abs(iso: f32, exposure_ns: f32) -> f32 {
     ((exp * iso as f64) / (REF_EXPOSURE_NS as f64 * 1e-9 * REF_ISO as f64)) as f32
 }
 
+/// Detect and suppress defective raw sensor columns (full-height coloured
+/// streaks). A column is defective when its per-CFA-phase mean deviates from
+/// the average of its same-phase horizontal neighbours by more than a
+/// threshold (relative to white-black range) across the whole frame. The
+/// column is then replaced by the mean of its two same-phase neighbours.
+pub fn suppress_defective_columns(raw: &[u16], w: usize, h: usize, cfa: u8) -> Option<Vec<u16>> {
+    if w < 8 || h < 8 || raw.len() < w * h {
+        return None;
+    }
+    let range = 1023.0f32.max(1.0);
+    let thr = 0.14 * range; // 14% of full scale on the column mean
+    // column means per x (all rows, same CFA column => same colour phase)
+    let mut col_mean = vec![0.0f32; w];
+    for x in 0..w {
+        let mut s = 0.0f32;
+        for y in 0..h {
+            s += raw[y * w + x] as f32;
+        }
+        col_mean[x] = s / h as f32;
+    }
+    // Use a robust median-of-neighbours baseline (same phase neighbours are x±2)
+    let mut defective: Vec<(usize, f32)> = Vec::new();
+    for x in 2..(w - 2) {
+        let baseline = 0.5 * (col_mean[x - 2] + col_mean[x + 2]);
+        if (col_mean[x] - baseline).abs() > thr {
+            defective.push((x, baseline));
+        }
+    }
+    if defective.is_empty() {
+        return None;
+    }
+    // Don't nuke the whole frame if somehow every column flagged.
+    if defective.len() > w / 4 {
+        return None;
+    }
+    let mut out = raw.to_vec();
+    for &(x, baseline) in &defective {
+        let delta = baseline - col_mean[x];
+        let xl = x - 2;
+        let xr = x + 2;
+        for y in 0..h {
+            let i = y * w + x;
+            // interpolate from same-phase neighbours and add the column delta
+            let est = 0.5 * (raw[y * w + xl] as f32 + raw[y * w + xr] as f32);
+            let v = (est + delta).clamp(0.0, 65535.0);
+            out[i] = v.round() as u16;
+        }
+    }
+    let _ = cfa;
+    Some(out)
+}
+
 /// Shot + read noise model: noise std in radiance units (anchor-exposure referred).
 /// Analytic alpha/sigma from ISO/gain: alpha = g/FWC, Var = alpha*u + (3*alpha)^2.
 #[inline]
@@ -314,16 +366,29 @@ impl BurstSession {
         let deghost_k = preset.denoise.deghost.max(0.2);
         let noise_tol = 2.5 * noise_model_std(0.18, self.anchor_gain);
         let bracket = self.bracket || (rel_gain - 1.0).abs() > 0.25;
-        let cfa = self.cfg.cfa as i32;
-        let black = self.cfg.black;
-        let raw_ptr = SendPtr(raw16.as_ptr() as *mut u16);
         let ref_ptr = SendPtr(self.ref_green.as_ref().unwrap().data.as_ptr() as *mut u16);
         let acc_rgb = SendPtr(self.acc_rgb.as_mut_ptr());
         let acc_w = SendPtr(self.acc_w.as_mut_ptr());
         let acc_l2 = SendPtr(self.acc_l2.as_mut_ptr());
+        // Demosaic the whole frame once (instead of per-tile) and reuse.
+        let mut frame_rgb = vec![0.0f32; w * h * 3];
+        let wb_arr = wb;
+        unsafe {
+            crate::ffi::vcam_demosaic_full(
+                raw16.as_ptr(),
+                w as i32,
+                h as i32,
+                self.cfg.cfa as i32,
+                self.cfg.black,
+                inv_range,
+                wb_arr.as_ptr(),
+                rel_gain,
+                frame_rgb.as_mut_ptr(),
+            );
+        }
+        let frame_ptr = SendPtr(frame_rgb.as_ptr() as *mut f32);
         let tile_shifts = tile_shifts.unwrap_or_default();
         par_range(ntiles, 1, move |s, e| unsafe {
-            let wb_arr = wb;
             for t in s..e {
                 let tx = (t % tiles_x) * TILE;
                 let ty = (t / tiles_x) * TILE;
@@ -334,15 +399,10 @@ impl BurstSession {
                 } else {
                     (shift.0, shift.1)
                 };
-                vcam_demosaic_accumulate_tile(
-                    raw_ptr.p(),
+                crate::ffi::vcam_accumulate_tile_rgb(
+                    frame_ptr.p(),
                     w as i32,
                     h as i32,
-                    cfa,
-                    black,
-                    inv_range,
-                    wb_arr.as_ptr(),
-                    rel_gain,
                     sx,
                     sy,
                     ref_ptr.p(),
@@ -361,11 +421,12 @@ impl BurstSession {
                     deghost_k,
                     noise_tol,
                     if bracket { 1 } else { 0 },
-                    0.32,
                     0.97,
                 );
             }
         });
+        // keep frame_rgb alive until here
+        let _ = frame_rgb;
         now_ms() - t0
     }
 
@@ -393,6 +454,17 @@ impl BurstSession {
         if raw16.len() < n {
             return Err("raw16 frame too small".into());
         }
+        // Defective-column suppression: some sensors (notably Sony IMX on vivo)
+        // have 1-2px defective raw columns that demosaic into full-height
+        // coloured streaks. Replace a column whose mean deviates strongly from
+        // its horizontal neighbours (per CFA phase) with the interpolated mean.
+        let raw16_owned: Vec<u16>;
+        let raw16 = if let Some(fixed) = suppress_defective_columns(raw16, w, h, self.cfg.cfa) {
+            raw16_owned = fixed;
+            &raw16_owned[..]
+        } else {
+            raw16
+        };
         let inv_range = 1.0 / (self.cfg.white - self.cfg.black).max(1.0);
         let g_abs = gain_abs(meta.iso, meta.exposure_ns);
 

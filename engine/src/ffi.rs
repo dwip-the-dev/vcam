@@ -30,6 +30,21 @@ extern "C" {
         acc_rgb_f16: *mut u16, acc_w_u16: *mut u16, acc_l2_f16: *mut u16,
         deghost_k: c_float, noise_tol: c_float, bracket: c_int, bracket_sigma: c_float, clip_level: c_float,
     );
+    #[allow(clippy::too_many_arguments)]
+    pub fn vcam_demosaic_full(
+        raw: *const u16, raw_w: c_int, raw_h: c_int, cfa: c_int,
+        black: c_float, inv_range: c_float, wb: *const c_float, rel_gain: c_float,
+        rgb_out: *mut c_float,
+    );
+    #[allow(clippy::too_many_arguments)]
+    pub fn vcam_accumulate_tile_rgb(
+        frame_rgb: *const c_float, raw_w: c_int, raw_h: c_int,
+        shift_x: c_float, shift_y: c_float, ref_g_f16: *const u16,
+        out_w: c_int, out_h: c_int, origin_x: c_float, origin_y: c_float, inv_scale: c_float,
+        tile_x: c_int, tile_y: c_int, tile_w: c_int, tile_h: c_int,
+        acc_rgb_f16: *mut u16, acc_w_u16: *mut u16, acc_l2_f16: *mut u16,
+        deghost_k: c_float, noise_tol: c_float, bracket: c_int, clip_level: c_float,
+    );
     pub fn vcam_ccm_rgb_to_ycc(
         r_in: *const c_float, g_in: *const c_float, b_in: *const c_float,
         y_out: *mut c_float, c1_out: *mut c_float, c2_out: *mut c_float,

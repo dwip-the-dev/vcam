@@ -486,6 +486,29 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
     free(Gh); free(Gv); free(candH); free(candV); free(homH); free(homV);
 }
 
+
+/* Demosaic an entire RAW frame into a full-resolution RGB buffer (w*h*3 floats).
+ * Replaces per-tile demosaic so malloc/AHD runs once per frame instead of per tile. */
+void vcam_demosaic_full(const uint16_t *raw, int raw_w, int raw_h, int cfa,
+                        float black, float inv_range, const float wb[3], float rel_gain,
+                        float *rgb_out) {
+    if (raw_w <= 0 || raw_h <= 0 || !rgb_out) return;
+    int dw = raw_w, dh = raw_h;
+    int rpw = raw_w + 4, rph = raw_h + 4;
+    int fox = -2, foy = -2;
+    float *rp = (float *)malloc((size_t)rpw * rph * sizeof(float));
+    if (!rp) { memset(rgb_out, 0, (size_t)dw * dh * 3 * sizeof(float)); return; }
+    for (int j = 0; j < rph; j++) {
+        int fy = foy + j;
+        float *row = rp + (size_t)j * rpw;
+        for (int i = 0; i < rpw; i++) {
+            row[i] = raw_lin_at(raw, raw_w, raw_h, cfa, fox + i, fy, black, inv_range, wb, rel_gain);
+        }
+    }
+    demosaic_patch(rp, rpw, dw, dh, 0, 0, cfa, rgb_out);
+    free(rp);
+}
+
 void vcam_demosaic_accumulate_tile(
     const uint16_t *raw, int raw_w, int raw_h, int cfa,
     float black, float inv_range, const float wb[3], float rel_gain,
@@ -892,4 +915,98 @@ void vcam_guided_filter(const float *src, const float *guide, const float *sigma
     }
 
     free(I); free(p); free(mean_I); free(mean_p); free(mean_Ip); free(mean_II); free(a); free(b); free(tmp);
+}
+
+/* Accumulate a tile using a pre-demosaiced full-frame RGB buffer (no per-tile malloc). */
+void vcam_accumulate_tile_rgb(
+    const float *frame_rgb, int raw_w, int raw_h,
+    float shift_x, float shift_y,
+    const uint16_t *ref_g_f16,
+    int out_w, int out_h, float origin_x, float origin_y, float inv_scale,
+    int tile_x, int tile_y, int tile_w, int tile_h,
+    uint16_t *acc_rgb_f16, uint16_t *acc_w_u16, uint16_t *acc_l2_f16,
+    float deghost_k, float noise_tol,
+    int bracket, float clip_level) {
+    if (tile_w <= 0 || tile_h <= 0) return;
+    if (inv_scale <= 1e-6f) inv_scale = 1.0f;
+    if (raw_w < 2 || raw_h < 2 || !frame_rgb) return;
+
+    for (int j = 0; j < tile_h; j++) {
+        int oy = tile_y + j;
+        if (oy >= out_h) break;
+        float anchor_y = origin_y + ((float)oy + 0.5f) * inv_scale - 0.5f;
+        float fy = anchor_y + shift_y;
+        int iy = (int)floorf(fy);
+        float wy = fy - (float)iy;
+        if (iy < 0) { iy = 0; wy = 0.0f; }
+        if (iy > raw_h - 2) { iy = raw_h - 2; wy = 1.0f; }
+        int ry = (int)lroundf(anchor_y);
+        if (ry < 0) ry = 0; else if (ry >= raw_h) ry = raw_h - 1;
+        const uint16_t *ref_row = ref_g_f16 + (size_t)ry * raw_w;
+
+        for (int i = 0; i < tile_w; i++) {
+            int ox = tile_x + i;
+            if (ox >= out_w) break;
+            float anchor_x = origin_x + ((float)ox + 0.5f) * inv_scale - 0.5f;
+            float fx = anchor_x + shift_x;
+            int ix = (int)floorf(fx);
+            float ax = fx - (float)ix;
+            if (ix < 0) { ix = 0; ax = 0.0f; }
+            if (ix > raw_w - 2) { ix = raw_w - 2; ax = 1.0f; }
+            if (ax < 0.0f) ax = 0.0f; else if (ax > 1.0f) ax = 1.0f;
+
+            int p00 = (iy * raw_w + ix) * 3;
+            int p01 = p00 + 3;
+            int p10 = p00 + raw_w * 3;
+            int p11 = p10 + 3;
+            float w00 = (1.0f - ax) * (1.0f - wy);
+            float w01 = ax * (1.0f - wy);
+            float w10 = (1.0f - ax) * wy;
+            float w11 = ax * wy;
+            float r = frame_rgb[p00] * w00 + frame_rgb[p01] * w01 + frame_rgb[p10] * w10 + frame_rgb[p11] * w11;
+            float g = frame_rgb[p00 + 1] * w00 + frame_rgb[p01 + 1] * w01 + frame_rgb[p10 + 1] * w10 + frame_rgb[p11 + 1] * w11;
+            float b = frame_rgb[p00 + 2] * w00 + frame_rgb[p01 + 2] * w01 + frame_rgb[p10 + 2] * w10 + frame_rgb[p11 + 2] * w11;
+            if (r < 0.0f) r = 0.0f;
+            if (g < 0.0f) g = 0.0f;
+            if (b < 0.0f) b = 0.0f;
+
+            int rx = (int)lroundf(anchor_x);
+            if (rx < 0) rx = 0; else if (rx >= raw_w) rx = raw_w - 1;
+
+            size_t idx = (size_t)oy * out_w + ox;
+            float L = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            float Lref = vcam_f16_to_f32(ref_row[rx]);
+
+            float tol = deghost_k * (0.05f + 0.35f * Lref) + noise_tol;
+            float dd = (L - Lref) / tol;
+            float d2 = dd * dd;
+            float wm = 1.0f / (1.0f + d2 * d2);
+
+            float w = wm;
+            if (bracket) {
+                float we_r = expf(-0.5f * ((r - 0.5f) / 0.2f) * ((r - 0.5f) / 0.2f));
+                float we_g = expf(-0.5f * ((g - 0.5f) / 0.2f) * ((g - 0.5f) / 0.2f));
+                float we_b = expf(-0.5f * ((b - 0.5f) / 0.2f) * ((b - 0.5f) / 0.2f));
+                float we = we_r * we_g * we_b;
+                if (we < 1e-6f) we = 1e-6f;
+                float mean = (r + g + b) / 3.0f;
+                float sat = sqrtf(((r - mean) * (r - mean) + (g - mean) * (g - mean) + (b - mean) * (b - mean)) / 3.0f);
+                float mx = r > g ? r : g;
+                if (b > mx) mx = b;
+                if (mx > clip_level) we *= 0.02f;
+                w *= we * (1.0f + sat);
+            }
+
+            uint32_t wq = (uint32_t)(w * 256.0f + 0.5f);
+            if (wq > 0) {
+                uint32_t nw = (uint32_t)acc_w_u16[idx] + wq;
+                acc_w_u16[idx] = (uint16_t)(nw > 65000u ? 65000u : nw);
+                uint16_t *ar = acc_rgb_f16 + idx * 3;
+                ar[0] = vcam_f32_to_f16(vcam_f16_to_f32(ar[0]) + w * r);
+                ar[1] = vcam_f32_to_f16(vcam_f16_to_f32(ar[1]) + w * g);
+                ar[2] = vcam_f32_to_f16(vcam_f16_to_f32(ar[2]) + w * b);
+                acc_l2_f16[idx] = vcam_f32_to_f16(vcam_f16_to_f32(acc_l2_f16[idx]) + w * L * L);
+            }
+        }
+    }
 }
