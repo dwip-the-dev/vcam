@@ -168,7 +168,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeBurstCreate<
             throw(&mut env, &e);
             0
         }
-        Err(_) => {
+        Err(e) => {
             throw(&mut env, &format!("native panic in nativeBurstCreate: {}", panic_msg(e)));
             0
         }
@@ -214,7 +214,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeBurstAddFram
             throw(&mut env, &e);
             0
         }
-        Err(_) => {
+        Err(e) => {
             throw(&mut env, &format!("native panic in nativeBurstAddFrame: {}", panic_msg(e)));
             0
         }
@@ -256,7 +256,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeBurstFinish<
             throw(&mut env, &e);
             std::ptr::null_mut()
         }
-        Err(_) => {
+        Err(e) => {
             throw(&mut env, &format!("native panic in nativeBurstFinish: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
@@ -346,7 +346,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeProcessRearB
             throw(&mut env, &e);
             std::ptr::null_mut()
         }
-        Err(_) => {
+        Err(e) => {
             throw(&mut env, &format!("native panic in nativeProcessRearBurst: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
@@ -386,7 +386,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeProcessFront
             throw(&mut env, &e);
             std::ptr::null_mut()
         }
-        Err(_) => {
+        Err(e) => {
             throw(&mut env, &format!("native panic in nativeProcessFrontYuv: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
@@ -411,7 +411,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativePreviewCreat
             throw(&mut env, &e);
             0
         }
-        Err(_) => {
+        Err(e) => {
             throw(&mut env, &format!("native panic in nativePreviewCreate: {}", panic_msg(e)));
             0
         }
@@ -443,7 +443,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativePreviewGrade
             throw(&mut env, &e);
             std::ptr::null_mut()
         }
-        Err(_) => {
+        Err(e) => {
             throw(&mut env, &format!("native panic in nativePreviewGrade: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
@@ -498,7 +498,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativePreviewGrade
             throw(&mut env, &e);
             std::ptr::null_mut()
         }
-        Err(_) => {
+        Err(e) => {
             throw(&mut env, &format!("native panic in nativePreviewGradeImage: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
