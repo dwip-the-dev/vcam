@@ -567,17 +567,16 @@ private fun HorizonIndicator(angleDeg: Float, modifier: Modifier = Modifier) {
  */
 private fun configurePreviewTransform(tv: TextureView, bw: Int, bh: Int, sensorRotation: Int) {
     if (bw <= 0 || bh <= 0 || tv.width <= 0 || tv.height <= 0) return
-    val swapped = sensorRotation % 180 != 0
-    val effW = if (swapped) bh else bw
-    val effH = if (swapped) bw else bh
     val vw = tv.width.toFloat()
     val vh = tv.height.toFloat()
-    val scale = maxOf(vw / effW, vh / effH)
+    // The MediaTek/vivo HAL already delivers SurfaceTexture preview buffers in
+    // display orientation (portrait). Apply only an aspect-preserving centre-crop
+    // scale — adding a second rotation would turn the viewfinder sideways.
+    val scale = maxOf(vw / bw, vh / bh)
     val m = Matrix()
-    m.setTranslate(-bw / 2f, -bh / 2f)
-    m.postRotate(sensorRotation.toFloat())
-    m.postScale(scale, scale)
-    m.postTranslate(vw / 2f, vh / 2f)
+    m.setScale(scale, scale)
+    m.postTranslate(vw / 2f - bw * scale / 2f, vh / 2f - bh * scale / 2f)
+    android.util.Log.d("vcam", "preview_transform buffer=${bw}x${bh} view=${tv.width}x${tv.height} sensorRot=$sensorRotation scale=$scale")
     tv.setTransform(m)
 }
 

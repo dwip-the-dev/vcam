@@ -163,9 +163,14 @@ class Camera2Controller(
             val chars = characteristics ?: manager.getCameraCharacteristics(facingCameraId())
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             val sizes = map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()
-            sizes.filter { it.width.toLong() * it.height <= 2_600_000L && it.width >= it.height }
-                .maxByOrNull { it.width.toLong() * it.height }
-                ?: sizes.firstOrNull()
+            // vivo/MediaTek HAL rotates SurfaceTexture (PRIVATE) preview frames to
+            // display orientation, so prefer a portrait buffer that matches the card.
+            sizes.filter { it.width.toLong() * it.height <= 2_600_000L }
+                .sortedWith(
+                    compareBy<Size> { if (it.height >= it.width) 0 else 1 }
+                        .thenByDescending { it.width.toLong() * it.height }
+                )
+                .firstOrNull() ?: sizes.firstOrNull()
         }.getOrNull()
         if (chosen != null) {
             runCatching { surfaceTexture.setDefaultBufferSize(chosen.width, chosen.height) }
