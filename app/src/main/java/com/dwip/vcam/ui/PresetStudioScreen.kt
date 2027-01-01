@@ -37,6 +37,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -225,10 +228,10 @@ fun PresetStudioScreen(state: VcamState, onBack: () -> Unit) {
 
     val categories = listOf("Light", "Color", "Detail", "Look")
     val categoryIcons = listOf(
-        androidx.compose.material.icons.rounded.Brightness6,
-        androidx.compose.material.icons.rounded.Palette,
-        androidx.compose.material.icons.rounded.AutoFixHigh,
-        androidx.compose.material.icons.rounded.AutoAwesome
+        Icons.Rounded.Brightness6,
+        Icons.Rounded.Palette,
+        Icons.Rounded.AutoFixHigh,
+        Icons.Rounded.AutoAwesome
     )
 
     Column(
@@ -359,7 +362,7 @@ fun PresetStudioScreen(state: VcamState, onBack: () -> Unit) {
                             .align(Alignment.TopCenter)
                     )
                 }
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = shown != null,
                     enter = fadeIn(tween(200)),
                     exit = fadeOut(tween(200)),

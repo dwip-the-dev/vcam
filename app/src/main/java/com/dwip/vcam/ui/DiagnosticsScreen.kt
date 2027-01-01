@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -160,7 +162,7 @@ fun DiagnosticsScreen(state: VcamState, onBack: () -> Unit) {
             DiagCard("Native engine (JNI)", Icons.Rounded.Memory, VcamLavender) {
                 Mono(info)
             }
-            DiagCard("Notes", Icons.Rounded.Notes, VcamMuted) {
+            DiagCard("Notes", Icons.AutoMirrored.Rounded.Notes, VcamMuted) {
                 Mono(
                     "Rear path: RAW10 4096x3072 burst → f16 streaming merge (≤30 frames) → denoise → colour → encoder.\n" +
                         "Front path: single YUV_420_888 frame, no RAW/burst, natural XML, automatic fallback to rear on any error.\n" +

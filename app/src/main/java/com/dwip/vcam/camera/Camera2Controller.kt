@@ -881,8 +881,8 @@ class Camera2Controller(
             main.post { listener.onCaptureProgress(0.82f, "Fusing burst • colour science") }
             handleOwned = false // finish() consumes the handle even on error
             val outBytes = NativeEngine.nativeBurstFinish(handle, job.plan.format, job.quality, displayRotationTurns())
-            val total = SystemClock.uptimeMillis() - t0
-            Log.i(TAG, "VCAM_TIMING stage=raw total_ms=$total accepted=$acceptedCount")
+            val totalMs = SystemClock.uptimeMillis() - t0
+            Log.i(TAG, "VCAM_TIMING stage=raw total_ms=$totalMs accepted=$acceptedCount")
             completeCapture(outBytes, job.plan.format)
         } catch (t: Throwable) {
             Log.w(TAG, "RAW capture failed: ${t.message}")
