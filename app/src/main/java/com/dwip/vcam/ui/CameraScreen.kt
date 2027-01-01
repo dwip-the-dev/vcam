@@ -131,6 +131,9 @@ fun CameraScreen(state: VcamState) {
     val haptics = LocalHapticFeedback.current
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var focusSeq by remember { mutableIntStateOf(0) }
+    // Bumped after attachPreview() sets controller.previewSize so the AndroidView
+    // update lambda re-runs with the real buffer dimensions (not the 1920x1080 fallback).
+    var previewGen by remember { mutableIntStateOf(0) }
     var showModeMenu by remember { mutableStateOf(false) }
     var showPresetSheet by remember { mutableStateOf(false) }
     var showQuickSheet by remember { mutableStateOf(false) }
@@ -163,8 +166,11 @@ fun CameraScreen(state: VcamState) {
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                                     state.controller.attachPreview(st, w, h)
+                                    previewGen++
                                 }
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                    previewGen++
+                                }
                                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                                     state.controller.detachPreview()
                                     return true
@@ -176,10 +182,14 @@ fun CameraScreen(state: VcamState) {
                     update = { tv ->
                         val mirror = if (state.isFront) -1f else 1f
                         if (tv.scaleX != mirror) tv.scaleX = mirror
+                        // previewGen is read so Compose re-runs this lambda after
+                        // attachPreview() resolves the real SurfaceTexture buffer size.
+                        val gen = previewGen
                         val bw = state.controller.previewSize?.width ?: 1920
                         val bh = state.controller.previewSize?.height ?: 1080
                         val rot = state.controller.previewRotationDegrees
                         val mode = state.previewTransformMode
+                        android.util.Log.i("vcam", "preview_update gen=$gen buffer=${bw}x${bh} mode=$mode")
                         tv.post { configurePreviewTransform(tv, bw, bh, rot, mode) }
                     },
                     modifier = Modifier.fillMaxSize()
