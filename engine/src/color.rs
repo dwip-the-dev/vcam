@@ -859,6 +859,235 @@ pub fn grade_preview_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Opt
     grade_in_place(rgb, preset, lut_dir, None);
 }
 
+
+// ===========================================================================
+// Advanced colour science helpers: split toning, film emulation, ACES tone map
+// ===========================================================================
+
+/// Split-toning parameters: tint applied to shadows and highlights independently.
+#[derive(Debug, Clone, Copy)]
+pub struct SplitTone {
+    pub shadow_tint: [f32; 3],
+    pub highlight_tint: [f32; 3],
+    pub balance: f32,
+    pub strength: f32,
+}
+
+impl Default for SplitTone {
+    fn default() -> Self {
+        Self {
+            shadow_tint: [0.96, 0.92, 1.05],
+            highlight_tint: [1.06, 1.02, 0.94],
+            balance: 0.5,
+            strength: 1.0,
+        }
+    }
+}
+
+/// Alias for `SplitTone`.
+pub type SplitToningParams = SplitTone;
+pub type SplitToneParams = SplitTone;
+pub type SplitToning = SplitTone;
+
+fn split_tone_impl(rgb: &mut PlanarRgb, shadow_tint: [f32; 3], highlight_tint: [f32; 3], balance: f32, strength: f32) {
+    let n = rgb.n();
+    let balance = balance.clamp(1e-3, 0.999);
+    let strength = strength.clamp(0.0, 1.0);
+    for i in 0..n {
+        let r = rgb.r[i];
+        let g = rgb.g[i];
+        let b = rgb.b[i];
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let sw = (1.0 - smoothstep(0.0, balance, y)).clamp(0.0, 1.0);
+        let hw = smoothstep(balance, 1.0, y).clamp(0.0, 1.0);
+        let nr = (r + sw * strength * (shadow_tint[0] - r) + hw * strength * (highlight_tint[0] - r)).clamp(0.0, 1.0);
+        let ng = (g + sw * strength * (shadow_tint[1] - g) + hw * strength * (highlight_tint[1] - g)).clamp(0.0, 1.0);
+        let nb = (b + sw * strength * (shadow_tint[2] - b) + hw * strength * (highlight_tint[2] - b)).clamp(0.0, 1.0);
+        rgb.r[i] = nr;
+        rgb.g[i] = ng;
+        rgb.b[i] = nb;
+    }
+}
+
+pub fn split_tone(rgb: &mut PlanarRgb, shadow_tint: [f32; 3], highlight_tint: [f32; 3], balance: f32, strength: f32) {
+    split_tone_impl(rgb, shadow_tint, highlight_tint, balance, strength);
+}
+pub fn apply_split_tone(rgb: &mut PlanarRgb, shadow_tint: [f32; 3], highlight_tint: [f32; 3], balance: f32, strength: f32) {
+    split_tone_impl(rgb, shadow_tint, highlight_tint, balance, strength);
+}
+pub fn apply_split_toning(rgb: &mut PlanarRgb, shadow_tint: [f32; 3], highlight_tint: [f32; 3], balance: f32, strength: f32) {
+    split_tone_impl(rgb, shadow_tint, highlight_tint, balance, strength);
+}
+pub fn split_toning(rgb: &mut PlanarRgb, shadow_tint: [f32; 3], highlight_tint: [f32; 3], balance: f32, strength: f32) {
+    split_tone_impl(rgb, shadow_tint, highlight_tint, balance, strength);
+}
+
+pub fn split_tone_with(rgb: &mut PlanarRgb, params: SplitTone) {
+    split_tone_impl(rgb, params.shadow_tint, params.highlight_tint, params.balance, params.strength);
+}
+pub fn apply_split_toning_params(rgb: &mut PlanarRgb, params: SplitTone) {
+    split_tone_impl(rgb, params.shadow_tint, params.highlight_tint, params.balance, params.strength);
+}
+
+pub fn split_tone_hsl(rgb: &mut PlanarRgb, shadow_hue: f32, shadow_sat: f32, highlight_hue: f32, highlight_sat: f32, balance: f32, strength: f32) {
+    let st = hsl_to_rgb(shadow_hue, shadow_sat.clamp(0.0, 1.0), 0.5);
+    let ht = hsl_to_rgb(highlight_hue, highlight_sat.clamp(0.0, 1.0), 0.5);
+    let st = [st.0, st.1, st.2];
+    let ht = [ht.0, ht.1, ht.2];
+    split_tone_impl(rgb, st, ht, balance, strength);
+}
+pub fn apply_split_tone_hsl(rgb: &mut PlanarRgb, shadow_hue: f32, shadow_sat: f32, highlight_hue: f32, highlight_sat: f32, balance: f32, strength: f32) {
+    split_tone_hsl(rgb, shadow_hue, shadow_sat, highlight_hue, highlight_sat, balance, strength);
+}
+
+/// Split-tone a single pixel (display-referred RGB in 0..1).
+pub fn split_tone_pixel(r: f32, g: f32, b: f32, shadow_tint: [f32; 3], highlight_tint: [f32; 3], balance: f32, strength: f32) -> [f32; 3] {
+    let mut img = PlanarRgb { w: 1, h: 1, r: vec![r], g: vec![g], b: vec![b] };
+    split_tone_impl(&mut img, shadow_tint, highlight_tint, balance, strength);
+    [img.r[0], img.g[0], img.b[0]]
+}
+
+// Film emulation curves
+pub fn film_emulation_points(contrast: f32, toe: f32, shoulder: f32) -> Vec<[f32; 2]> {
+    let c = contrast.clamp(-1.0, 1.0);
+    let t = toe.clamp(0.0, 1.0);
+    let sh = shoulder.clamp(0.0, 1.0);
+    vec![
+        [0.0, 0.0],
+        [0.12, (0.12 * (0.6 + 0.4 * t)).clamp(0.0, 1.0)],
+        [0.25, (0.25 + c * 0.02).clamp(0.0, 1.0)],
+        [0.5, (0.5 + c * 0.04).clamp(0.0, 1.0)],
+        [0.75, (0.75 - (1.0 - sh) * 0.06).clamp(0.0, 1.0)],
+        [0.88, (0.88 - (1.0 - sh) * 0.08).clamp(0.0, 1.0)],
+        [1.0, 1.0],
+    ]
+}
+
+pub fn build_film_curve(contrast: f32, toe: f32, shoulder: f32) -> Vec<f32> {
+    build_curve_lut(&film_emulation_points(contrast, toe, shoulder))
+}
+pub fn build_film_curve_lut(contrast: f32, toe: f32, shoulder: f32) -> Vec<f32> {
+    build_film_curve(contrast, toe, shoulder)
+}
+pub fn film_emulation_curve(contrast: f32, toe: f32, shoulder: f32) -> Vec<f32> {
+    build_film_curve(contrast, toe, shoulder)
+}
+pub fn film_emulation_lut(contrast: f32, toe: f32, shoulder: f32) -> Vec<f32> {
+    build_film_curve(contrast, toe, shoulder)
+}
+pub fn film_curve(contrast: f32, toe: f32, shoulder: f32) -> Vec<f32> {
+    build_film_curve(contrast, toe, shoulder)
+}
+
+pub fn apply_film_emulation(rgb: &mut PlanarRgb, curve: &[f32], strength: f32) {
+    let strength = strength.clamp(0.0, 1.0);
+    let n = rgb.n();
+    for i in 0..n {
+        let r = rgb.r[i];
+        let g = rgb.g[i];
+        let b = rgb.b[i];
+        let cr = curve_apply(curve, r);
+        let cg = curve_apply(curve, g);
+        let cb = curve_apply(curve, b);
+        rgb.r[i] = (r + (cr - r) * strength).clamp(0.0, 1.0);
+        rgb.g[i] = (g + (cg - g) * strength).clamp(0.0, 1.0);
+        rgb.b[i] = (b + (cb - b) * strength).clamp(0.0, 1.0);
+    }
+}
+pub fn film_emulate(rgb: &mut PlanarRgb, strength: f32) {
+    let curve = build_film_curve(0.35, 0.8, 0.75);
+    apply_film_emulation(rgb, &curve, strength);
+}
+pub fn film_emulation(rgb: &mut PlanarRgb, strength: f32) {
+    film_emulate(rgb, strength);
+}
+pub fn apply_film_emulation_default(rgb: &mut PlanarRgb, strength: f32) {
+    film_emulate(rgb, strength);
+}
+
+// ACES tone mapping
+#[inline]
+pub fn aces_tone_map(x: f32) -> f32 {
+    let x = x.max(0.0);
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    ((x * (a * x + b)) / (x * (c * x + d) + e)).clamp(0.0, 1.0)
+}
+pub fn aces_tonemap(x: f32) -> f32 { aces_tone_map(x) }
+pub fn aces_filmic(x: f32) -> f32 { aces_tone_map(x) }
+pub fn aces(x: f32) -> f32 { aces_tone_map(x) }
+pub fn tone_map_aces(x: f32) -> f32 { aces_tone_map(x) }
+
+pub fn aces_tone_map_rgb(r: f32, g: f32, b: f32) -> [f32; 3] {
+    let mx = r.max(g).max(b);
+    if mx <= 1e-6 {
+        return [r, g, b];
+    }
+    let mapped = aces_tone_map(mx);
+    let f = mapped / mx;
+    [(r * f).clamp(0.0, 1.0), (g * f).clamp(0.0, 1.0), (b * f).clamp(0.0, 1.0)]
+}
+pub fn aces_tonemap_rgb(r: f32, g: f32, b: f32) -> [f32; 3] { aces_tone_map_rgb(r, g, b) }
+
+pub fn apply_aces_tone_map(rgb: &mut PlanarRgb) {
+    let n = rgb.n();
+    for i in 0..n {
+        let o = aces_tone_map_rgb(rgb.r[i], rgb.g[i], rgb.b[i]);
+        rgb.r[i] = o[0];
+        rgb.g[i] = o[1];
+        rgb.b[i] = o[2];
+    }
+}
+pub fn apply_aces(rgb: &mut PlanarRgb) { apply_aces_tone_map(rgb); }
+pub fn aces_tone_map_in_place(rgb: &mut PlanarRgb) { apply_aces_tone_map(rgb); }
+pub fn aces_tonemap_in_place(rgb: &mut PlanarRgb) { apply_aces_tone_map(rgb); }
+
+/// Apply a named tone-mapping operator to a linear scene-referred image in place,
+/// converting the result to display-referred sRGB.
+pub fn tone_map(rgb: &mut PlanarRgb, mode: &str) {
+    match mode.to_ascii_lowercase().as_str() {
+        "aces" => apply_aces_tone_map(rgb),
+        "film" => {
+            let curve = build_film_curve(0.35, 0.8, 0.75);
+            apply_film_emulation(rgb, &curve, 1.0);
+        }
+        _ => {}
+    }
+}
+pub fn apply_tone_map(rgb: &mut PlanarRgb, mode: &str) { tone_map(rgb, mode); }
+pub fn tonemap(rgb: &mut PlanarRgb, mode: &str) { tone_map(rgb, mode); }
+
+// Vignette helpers
+pub fn apply_vignette(rgb: &mut PlanarRgb, amount: f32) {
+    let w = rgb.w;
+    let h = rgb.h;
+    let n = rgb.n();
+    if n == 0 || w < 4 || h < 4 {
+        return;
+    }
+    let amount = amount.clamp(0.0, 1.0);
+    let cx = (w as f32 - 1.0) * 0.5;
+    let cy = (h as f32 - 1.0) * 0.5;
+    for i in 0..n {
+        let x = (i % w) as f32;
+        let y = (i / w) as f32;
+        let dx = if cx > 0.0 { (x - cx) / cx } else { 0.0 };
+        let dy = if cy > 0.0 { (y - cy) / cy } else { 0.0 };
+        let rr = (dx * dx + dy * dy).sqrt().min(1.4);
+        let t = smoothstep(0.35, 1.0, rr);
+        let factor = (1.0 - amount * t).clamp(0.0, 1.0);
+        rgb.r[i] *= factor;
+        rgb.g[i] *= factor;
+        rgb.b[i] *= factor;
+    }
+}
+pub fn vignette(rgb: &mut PlanarRgb, amount: f32) { apply_vignette(rgb, amount); }
+pub fn apply_vignette_amount(rgb: &mut PlanarRgb, amount: f32) { apply_vignette(rgb, amount); }
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

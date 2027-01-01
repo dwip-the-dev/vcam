@@ -457,6 +457,296 @@ pub fn write_linear_dng(r: &[f32], g: &[f32], b: &[f32], w: usize, h: usize, mod
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------
+// RAW processing corrections (linear domain)
+// ---------------------------------------------------------------------------
+
+#[inline]
+fn median_f32(mut v: Vec<f32>) -> f32 {
+    if v.is_empty() { return 0.0; }
+    v.sort_by(|a,b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = v.len();
+    if n % 2 == 1 { v[n/2] } else { (v[n/2-1]+v[n/2])*0.5 }
+}
+
+/// Remove isolated hot/dead pixels from a single-channel u16 buffer using a
+/// 3x3 median test. Returns the number of pixels corrected.
+pub fn remove_hot_pixels_u16(raw: &mut [u16], w: usize, h: usize, threshold: f32) -> usize {
+    if w < 3 || h < 3 || raw.len() < w*h { return 0; }
+    let orig: Vec<u16> = raw.to_vec();
+    let mut count = 0usize;
+    for y in 1..h-1 {
+        for x in 1..w-1 {
+            let mut neigh = Vec::with_capacity(8);
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    if dx == 0 && dy == 0 { continue; }
+                    let nx = (x as i32 + dx) as usize;
+                    let ny = (y as i32 + dy) as usize;
+                    neigh.push(orig[ny*w+nx] as f32);
+                }
+            }
+            let med = median_f32(neigh);
+            let v = orig[y*w+x] as f32;
+            if (v - med).abs() > threshold {
+                raw[y*w+x] = med.round().clamp(0.0, 65535.0) as u16;
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+pub fn remove_hot_pixels_u16_auto(raw: &mut [u16], w: usize, h: usize) -> usize {
+    remove_hot_pixels_u16(raw, w, h, 50.0)
+}
+
+pub fn remove_hot_pixels_f32_threshold(plane: &mut [f32], w: usize, h: usize, threshold: f32) -> usize {
+    if w < 3 || h < 3 || plane.len() < w*h { return 0; }
+    let orig: Vec<f32> = plane.to_vec();
+    let mut count = 0usize;
+    for y in 1..h-1 {
+        for x in 1..w-1 {
+            let mut neigh = Vec::with_capacity(8);
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    if dx == 0 && dy == 0 { continue; }
+                    let nx = (x as i32 + dx) as usize;
+                    let ny = (y as i32 + dy) as usize;
+                    neigh.push(orig[ny*w+nx]);
+                }
+            }
+            let med = median_f32(neigh);
+            let v = orig[y*w+x];
+            if (v - med).abs() > threshold {
+                plane[y*w+x] = med;
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+pub fn remove_hot_pixels_f32(plane: &mut [f32], w: usize, h: usize) -> usize {
+    remove_hot_pixels_f32_threshold(plane, w, h, 0.15)
+}
+
+// aliases (hot pixels)
+pub fn hot_pixel_removal_u16(raw: &mut [u16], w: usize, h: usize, threshold: f32) -> usize { remove_hot_pixels_u16(raw, w, h, threshold) }
+pub fn hot_pixel_removal(raw: &mut [u16], w: usize, h: usize) -> usize { remove_hot_pixels_u16_auto(raw, w, h) }
+pub fn suppress_hot_pixels_u16(raw: &mut [u16], w: usize, h: usize, threshold: f32) -> usize { remove_hot_pixels_u16(raw, w, h, threshold) }
+pub fn suppress_hot_pixels(raw: &mut [u16], w: usize, h: usize) -> usize { remove_hot_pixels_u16_auto(raw, w, h) }
+pub fn clean_hot_pixels(raw: &mut [u16], w: usize, h: usize) -> usize { remove_hot_pixels_u16_auto(raw, w, h) }
+pub fn fix_hot_pixels(raw: &mut [u16], w: usize, h: usize) -> usize { remove_hot_pixels_u16_auto(raw, w, h) }
+pub fn remove_hot_pixels(raw: &mut [u16], w: usize, h: usize) -> usize { remove_hot_pixels_u16_auto(raw, w, h) }
+// 4-arg alias name with threshold
+pub fn remove_hot_pixels_with_threshold(raw: &mut [u16], w: usize, h: usize, threshold: f32) -> usize { remove_hot_pixels_u16(raw, w, h, threshold) }
+
+// DngCfa helpers
+impl DngCfa {
+    pub fn remove_hot_pixels(&mut self, threshold: f32) -> usize {
+        remove_hot_pixels_u16(&mut self.raw16, self.width, self.height, threshold)
+    }
+    pub fn remove_hot_pixels_auto(&mut self) -> usize {
+        remove_hot_pixels_u16_auto(&mut self.raw16, self.width, self.height)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lens shading correction
+// ---------------------------------------------------------------------------
+pub fn apply_radial_lens_shading_f32(plane: &mut [f32], w: usize, h: usize, k1: f32, k2: f32) {
+    if plane.len() < w*h || w==0 || h==0 { return; }
+    let cx = (w as f32 - 1.0) * 0.5;
+    let cy = (h as f32 - 1.0) * 0.5;
+    let maxr2 = cx*cx + cy*cy;
+    for y in 0..h {
+        for x in 0..w {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let r2 = (dx*dx + dy*dy) / maxr2.max(1.0);
+            let gain = (1.0 + k1*r2 + k2*r2*r2).clamp(0.5, 4.0);
+            plane[y*w+x] *= gain;
+        }
+    }
+}
+
+/// Adaptive lens-shading correction: estimate a low-res gain map and flatten.
+pub fn correct_lens_shading_f32(plane: &mut [f32], w: usize, h: usize) {
+    if plane.len() < w*h || w < 8 || h < 8 { return; }
+    let bw = (w / 32).max(8);
+    let bh = (h / 32).max(8);
+    let gw = w.div_ceil(bw);
+    let gh = h.div_ceil(bh);
+    let mut gains = vec![1.0f32; gw*gh];
+    // block means
+    let mut bmeans = vec![0.0f32; gw*gh];
+    let mut bcounts = vec![0usize; gw*gh];
+    for y in 0..h {
+        for x in 0..w {
+            let gi = (x/bw).min(gw-1);
+            let gj = (y/bh).min(gh-1);
+            bmeans[gj*gw+gi] += plane[y*w+x];
+            bcounts[gj*gw+gi] += 1;
+        }
+    }
+    let mut global = 0.0f32;
+    let mut n = 0usize;
+    for i in 0..gw*gh {
+        if bcounts[i] > 0 { bmeans[i] /= bcounts[i] as f32; global += bmeans[i]; n += 1; }
+        else { bmeans[i] = 0.0; }
+    }
+    if n == 0 { return; }
+    global /= n as f32;
+    for i in 0..gw*gh {
+        if bmeans[i] > 1e-6 {
+            gains[i] = (global / bmeans[i]).clamp(0.5, 2.0);
+        }
+    }
+    // bilinear upsample + apply
+    for y in 0..h {
+        for x in 0..w {
+            let fx = (x as f32 + 0.5) / bw as f32 - 0.5;
+            let fy = (y as f32 + 0.5) / bh as f32 - 0.5;
+            let x0 = fx.floor().clamp(0.0, (gw-1) as f32) as usize;
+            let y0 = fy.floor().clamp(0.0, (gh-1) as f32) as usize;
+            let x1 = (x0+1).min(gw-1);
+            let y1 = (y0+1).min(gh-1);
+            let wx = (fx - x0 as f32).clamp(0.0,1.0);
+            let wy = (fy - y0 as f32).clamp(0.0,1.0);
+            let g = gains[y0*gw+x0]*(1.0-wx)*(1.0-wy)
+                  + gains[y0*gw+x1]*wx*(1.0-wy)
+                  + gains[y1*gw+x0]*(1.0-wx)*wy
+                  + gains[y1*gw+x1]*wx*wy;
+            plane[y*w+x] *= g;
+        }
+    }
+}
+
+pub fn correct_lens_shading_u16(raw: &mut [u16], w: usize, h: usize) {
+    if raw.len() < w*h { return; }
+    let mut plane: Vec<f32> = raw.iter().map(|&v| v as f32).collect();
+    correct_lens_shading_f32(&mut plane, w, h);
+    for (dst, v) in raw.iter_mut().zip(plane.iter()) {
+        *dst = v.round().clamp(0.0, 65535.0) as u16;
+    }
+}
+
+pub fn apply_radial_lens_shading_u16(raw: &mut [u16], w: usize, h: usize, k1: f32, k2: f32) {
+    if raw.len() < w*h { return; }
+    let mut plane: Vec<f32> = raw.iter().map(|&v| v as f32).collect();
+    apply_radial_lens_shading_f32(&mut plane, w, h, k1, k2);
+    for (dst, v) in raw.iter_mut().zip(plane.iter()) {
+        *dst = v.round().clamp(0.0, 65535.0) as u16;
+    }
+}
+
+// aliases
+pub fn lens_shading_correction_f32(plane: &mut [f32], w: usize, h: usize) { correct_lens_shading_f32(plane, w, h); }
+pub fn lens_shading_correction(plane: &mut [f32], w: usize, h: usize) { correct_lens_shading_f32(plane, w, h); }
+pub fn lens_shading_correction_u16(raw: &mut [u16], w: usize, h: usize) { correct_lens_shading_u16(raw, w, h); }
+pub fn apply_lens_shading(plane: &mut [f32], w: usize, h: usize) { correct_lens_shading_f32(plane, w, h); }
+pub fn fix_vignetting(plane: &mut [f32], w: usize, h: usize) { correct_lens_shading_f32(plane, w, h); }
+pub fn correct_vignette(plane: &mut [f32], w: usize, h: usize) { correct_lens_shading_f32(plane, w, h); }
+pub fn correct_lens_shading(plane: &mut [f32], w: usize, h: usize) { correct_lens_shading_f32(plane, w, h); }
+pub fn correct_lens_shading_with_k(plane: &mut [f32], w: usize, h: usize, k1: f32, k2: f32) { apply_radial_lens_shading_f32(plane, w, h, k1, k2); }
+
+impl DngCfa {
+    pub fn correct_lens_shading(&mut self) { correct_lens_shading_u16(&mut self.raw16, self.width, self.height); }
+    pub fn apply_lens_shading(&mut self, k1: f32, k2: f32) { apply_radial_lens_shading_u16(&mut self.raw16, self.width, self.height, k1, k2); }
+}
+impl DngLinear {
+    pub fn correct_lens_shading(&mut self, k1: f32, k2: f32) {
+        apply_radial_lens_shading_f32(&mut self.r, self.width, self.height, k1, k2);
+        apply_radial_lens_shading_f32(&mut self.g, self.width, self.height, k1, k2);
+        apply_radial_lens_shading_f32(&mut self.b, self.width, self.height, k1, k2);
+    }
+    pub fn correct_lens_shading_auto(&mut self) {
+        correct_lens_shading_f32(&mut self.r, self.width, self.height);
+        correct_lens_shading_f32(&mut self.g, self.width, self.height);
+        correct_lens_shading_f32(&mut self.b, self.width, self.height);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Chromatic aberration correction
+// ---------------------------------------------------------------------------
+fn bilinear_sample(plane: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
+    let x0 = x.floor();
+    let y0 = y.floor();
+    let x1 = (x0 + 1.0).min((w-1) as f32);
+    let y1 = (y0 + 1.0).min((h-1) as f32);
+    let x0c = x0.clamp(0.0, (w-1) as f32);
+    let y0c = y0.clamp(0.0, (h-1) as f32);
+    let wx = x - x0;
+    let wy = y - y0;
+    let i00 = (y0c as usize)*w + (x0c as usize);
+    let i10 = (y0c as usize)*w + (x1 as usize);
+    let i01 = (y1 as usize)*w + (x0c as usize);
+    let i11 = (y1 as usize)*w + (x1 as usize);
+    let v00 = plane[i00];
+    let v10 = plane[i10];
+    let v01 = plane[i01];
+    let v11 = plane[i11];
+    v00*(1.0-wx)*(1.0-wy) + v10*wx*(1.0-wy) + v01*(1.0-wx)*wy + v11*wx*wy
+}
+
+pub fn correct_chromatic_aberration_dng(img: &mut DngLinear, red_scale: f32, blue_scale: f32) {
+    let w = img.width;
+    let h = img.height;
+    let cx = (w as f32 - 1.0) * 0.5;
+    let cy = (h as f32 - 1.0) * 0.5;
+    // red
+    let mut new_r = vec![0.0f32; w*h];
+    for y in 0..h {
+        for x in 0..w {
+            let sx = cx + (x as f32 - cx) / red_scale.max(1e-6);
+            let sy = cy + (y as f32 - cy) / red_scale.max(1e-6);
+            new_r[y*w+x] = bilinear_sample(&img.r, w, h, sx, sy);
+        }
+    }
+    let mut new_b = vec![0.0f32; w*h];
+    for y in 0..h {
+        for x in 0..w {
+            let sx = cx + (x as f32 - cx) / blue_scale.max(1e-6);
+            let sy = cy + (y as f32 - cy) / blue_scale.max(1e-6);
+            new_b[y*w+x] = bilinear_sample(&img.b, w, h, sx, sy);
+        }
+    }
+    img.r = new_r;
+    img.b = new_b;
+}
+
+pub fn correct_chromatic_aberration_planes_inplace(r: &mut [f32], _g: &[f32], b: &mut [f32], w: usize, h: usize, red_scale: f32, blue_scale: f32) {
+    if r.len() < w*h || b.len() < w*h { return; }
+    let rsrc: Vec<f32> = r.to_vec();
+    let bsrc: Vec<f32> = b.to_vec();
+    let cx = (w as f32 - 1.0) * 0.5;
+    let cy = (h as f32 - 1.0) * 0.5;
+    for y in 0..h {
+        for x in 0..w {
+            let sx = cx + (x as f32 - cx) / red_scale.max(1e-6);
+            let sy = cy + (y as f32 - cy) / red_scale.max(1e-6);
+            r[y*w+x] = bilinear_sample(&rsrc, w, h, sx, sy);
+            let sx = cx + (x as f32 - cx) / blue_scale.max(1e-6);
+            let sy = cy + (y as f32 - cy) / blue_scale.max(1e-6);
+            b[y*w+x] = bilinear_sample(&bsrc, w, h, sx, sy);
+        }
+    }
+}
+
+pub fn correct_chromatic_aberration(img: &mut DngLinear, red_scale: f32, blue_scale: f32) { correct_chromatic_aberration_dng(img, red_scale, blue_scale); }
+pub fn chromatic_aberration_correction(img: &mut DngLinear, red_scale: f32, blue_scale: f32) { correct_chromatic_aberration_dng(img, red_scale, blue_scale); }
+pub fn fix_chromatic_aberration(img: &mut DngLinear, red_scale: f32, blue_scale: f32) { correct_chromatic_aberration_dng(img, red_scale, blue_scale); }
+pub fn ca_correction(img: &mut DngLinear, red_scale: f32, blue_scale: f32) { correct_chromatic_aberration_dng(img, red_scale, blue_scale); }
+pub fn correct_ca(img: &mut DngLinear, red_scale: f32, blue_scale: f32) { correct_chromatic_aberration_dng(img, red_scale, blue_scale); }
+
+// f32 plane-based CA (operates on interleaved? assumes separate planes passed)
+pub fn correct_chromatic_aberration_planes(r: &mut [f32], g: &[f32], b: &mut [f32], w: usize, h: usize, red_scale: f32, blue_scale: f32) {
+    let _ = g;
+    correct_chromatic_aberration_planes_inplace(r, &[], b, w, h, red_scale, blue_scale);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,6 +770,45 @@ mod tests {
             }
             _ => panic!("expected linear DNG"),
         }
+    }
+
+
+    #[test]
+    fn hot_pixel_removal_fixes_spike() {
+        let (w,h)=(8usize,8usize);
+        let mut raw=vec![100u16; w*h];
+        raw[3*w+3]=1000;
+        let n=remove_hot_pixels(&mut raw, w, h);
+        assert!(n>=1);
+        assert_eq!(raw[3*w+3], 100);
+    }
+
+    #[test]
+    fn lens_shading_flattens_gradient() {
+        let (w,h)=(16usize,16usize);
+        let mut plane=vec![1.0f32; w*h];
+        // radial vignette
+        for y in 0..h {
+            for x in 0..w {
+                let dx=x as f32-7.5; let dy=y as f32-7.5;
+                let r2=(dx*dx+dy*dy)/112.5;
+                plane[y*w+x]=1.0/(1.0+0.5*r2);
+            }
+        }
+        correct_lens_shading_f32(&mut plane, w, h);
+        // corners should be lifted relative to center-ish; variance reduced
+        let mean=plane.iter().sum::<f32>()/plane.len() as f32;
+        let var=plane.iter().map(|v|(v-mean).powi(2)).sum::<f32>()/plane.len() as f32;
+        assert!(var < 0.05, "var={var}");
+    }
+
+    #[test]
+    fn chromatic_aberration_runs() {
+        let (w,h)=(12usize,12usize);
+        let n=w*h;
+        let mut img=DngLinear{width:w,height:h,r:vec![0.5;n],g:vec![0.5;n],b:vec![0.5;n]};
+        correct_chromatic_aberration(&mut img,1.01,0.99);
+        assert!(img.r.iter().all(|v| v.is_finite()));
     }
 
     #[test]

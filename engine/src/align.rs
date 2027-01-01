@@ -341,6 +341,226 @@ pub fn refine_shift_lk(ref_g: &F16Plane, cur_g: &F16Plane, initial: Shift) -> Sh
     Shift { dx, dy, confidence: conf, rmse }
 }
 
+/// Compute central-difference gradients of a luma plane.
+pub fn gradients(luma: &[f32], w: usize, h: usize) -> (Vec<f32>, Vec<f32>) {
+    let n = w * h;
+    let mut gx = vec![0.0f32; n];
+    let mut gy = vec![0.0f32; n];
+    if luma.len() < n {
+        return (gx, gy);
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let xl = x.saturating_sub(1);
+            let xr = (x + 1).min(w.saturating_sub(1));
+            let yu = y.saturating_sub(1);
+            let yd = (y + 1).min(h.saturating_sub(1));
+            gx[y * w + x] = (luma[y * w + xr] - luma[y * w + xl]) * 0.5;
+            gy[y * w + x] = (luma[yd * w + x] - luma[yu * w + x]) * 0.5;
+        }
+    }
+    (gx, gy)
+}
+
+/// Smoothed 2x2 structure tensor field (sxx, sxy, syy) from a luma plane.
+/// Each component is a 3x3 box sum of the corresponding outer product of gradients.
+pub fn structure_tensor(luma: &[f32], w: usize, h: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let n = w * h;
+    let (gx, gy) = gradients(luma, w, h);
+    let mut ox = vec![0.0f32; n];
+    let mut oy = vec![0.0f32; n];
+    let mut oxy = vec![0.0f32; n];
+    for i in 0..n {
+        ox[i] = gx[i] * gx[i];
+        oy[i] = gy[i] * gy[i];
+        oxy[i] = gx[i] * gy[i];
+    }
+    let smooth = |src: &[f32]| -> Vec<f32> {
+        let mut dst = vec![0.0f32; n];
+        for y in 0..h {
+            for x in 0..w {
+                let mut s = 0.0f32;
+                let mut c = 0u32;
+                for dy in -1i32..=1 {
+                    let yy = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                    for dx in -1i32..=1 {
+                        let xx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                        s += src[yy * w + xx];
+                        c += 1;
+                    }
+                }
+                dst[y * w + x] = s / c as f32;
+            }
+        }
+        dst
+    };
+    (smooth(&ox), smooth(&oxy), smooth(&oy))
+}
+
+/// Aliases for structure tensor computation.
+pub fn compute_structure_tensor(luma: &[f32], w: usize, h: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    structure_tensor(luma, w, h)
+}
+pub fn structure_tensor_field(luma: &[f32], w: usize, h: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    structure_tensor(luma, w, h)
+}
+
+/// Anisotropy A in [1, 2] from a 2x2 structure tensor.
+pub fn anisotropy(sxx: f32, sxy: f32, syy: f32) -> f32 {
+    let tr = sxx + syy;
+    if tr <= 1e-8 {
+        return 1.0;
+    }
+    let disc = ((sxx - syy).powi(2) + 4.0 * sxy * sxy).sqrt();
+    let lambda1 = (tr + disc) * 0.5;
+    let lambda2 = (tr - disc).max(0.0) * 0.5;
+    let a = 1.0 + (lambda1 - lambda2).max(0.0).sqrt() / (lambda1 + lambda2).max(1e-8);
+    a.clamp(1.0, 2.0)
+}
+pub fn anisotropy_from_tensor(sxx: f32, sxy: f32, syy: f32) -> f32 {
+    anisotropy(sxx, sxy, syy)
+}
+
+/// Anisotropic Gaussian weight exp(-0.5 d^T Omega^-1 d).
+pub fn anisotropic_gaussian_weight(dx: f32, dy: f32, sxx: f32, sxy: f32, syy: f32) -> f32 {
+    let a = sxx + 1e-3;
+    let b = sxy;
+    let c = syy + 1e-3;
+    let det = a * c - b * b;
+    if det <= 1e-12 {
+        return (-0.5 * (dx * dx + dy * dy)).exp();
+    }
+    let inv00 = c / det;
+    let inv01 = -b / det;
+    let inv11 = a / det;
+    let q = inv00 * dx * dx + 2.0 * inv01 * dx * dy + inv11 * dy * dy;
+    (-0.5 * q).exp()
+}
+// Aliases
+pub fn anisotropic_gaussian(dx: f32, dy: f32, sxx: f32, sxy: f32, syy: f32) -> f32 {
+    anisotropic_gaussian_weight(dx, dy, sxx, sxy, syy)
+}
+pub fn anisotropic_kernel(dx: f32, dy: f32, sxx: f32, sxy: f32, syy: f32) -> f32 {
+    anisotropic_gaussian_weight(dx, dy, sxx, sxy, syy)
+}
+pub fn anisotropic_kernel_weight(dx: f32, dy: f32, sxx: f32, sxy: f32, syy: f32) -> f32 {
+    anisotropic_gaussian_weight(dx, dy, sxx, sxy, syy)
+}
+pub fn kernel_regression_weight(dx: f32, dy: f32, sxx: f32, sxy: f32, syy: f32) -> f32 {
+    anisotropic_gaussian_weight(dx, dy, sxx, sxy, syy)
+}
+
+/// Noise-corrected robustness R in [0, 1] for a frame relative to a reference.
+/// Operates on luma planes; returns per-pixel robustness after a 5x5 min.
+pub fn noise_corrected_robustness(ref_luma: &[f32], cur_luma: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let n = w * h;
+    let mut out = vec![0.0f32; n];
+    if ref_luma.len() < n || cur_luma.len() < n {
+        return out;
+    }
+    for y in 0..h {
+        for x in 0..w {
+            // 3x3 local stats
+            let mut sr = 0.0f32; let mut sc = 0.0f32;
+            let mut vr = 0.0f32; let mut vc = 0.0f32;
+            let mut cnt = 0u32;
+            for dy in -1i32..=1 {
+                let yy = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                for dx in -1i32..=1 {
+                    let xx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                    let i = yy * w + xx;
+                    sr += ref_luma[i];
+                    sc += cur_luma[i];
+                    cnt += 1;
+                }
+            }
+            let mr = sr / cnt as f32;
+            let mc = sc / cnt as f32;
+            for dy in -1i32..=1 {
+                let yy = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                for dx in -1i32..=1 {
+                    let xx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                    let i = yy * w + xx;
+                    let dr = ref_luma[i] - mr;
+                    let dc = cur_luma[i] - mc;
+                    vr += dr * dr;
+                    vc += dc * dc;
+                }
+            }
+            let stdr = (vr / cnt as f32).sqrt().max(1e-4);
+            let stdc = (vc / cnt as f32).sqrt().max(1e-4);
+            let sigma_p = (stdr * stdr + stdc * stdc).sqrt().max(1e-4);
+            let sigma_t = 0.02f32.max(0.01 * mr);
+            let sigma_c = sigma_p.max(sigma_t);
+            let d_p = (mr - mc).abs();
+            let d_c = d_p.powi(3) / (d_p * d_p + sigma_t * sigma_t).max(1e-8);
+            let d = d_c;
+            let sigma = sigma_c;
+            let s = 2.0f32;
+            let t = 0.12f32;
+            let r = (s * (-d * d / (sigma * sigma)).exp() - t).clamp(0.0, 1.0);
+            out[y * w + x] = r;
+        }
+    }
+    // 5x5 min
+    let mut minmap = out.clone();
+    for y in 0..h {
+        for x in 0..w {
+            let mut m = out[y * w + x];
+            for dy in -2i32..=2 {
+                let yy = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                for dx in -2i32..=2 {
+                    let xx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                    m = m.min(out[yy * w + xx]);
+                }
+            }
+            minmap[y * w + x] = m;
+        }
+    }
+    minmap
+}
+pub fn robustness_weight(ref_luma: &[f32], cur_luma: &[f32], w: usize, h: usize) -> Vec<f32> {
+    noise_corrected_robustness(ref_luma, cur_luma, w, h)
+}
+pub fn noise_robustness(ref_luma: &[f32], cur_luma: &[f32], w: usize, h: usize) -> Vec<f32> {
+    noise_corrected_robustness(ref_luma, cur_luma, w, h)
+}
+pub fn robust_weight(ref_luma: &[f32], cur_luma: &[f32], w: usize, h: usize) -> Vec<f32> {
+    noise_corrected_robustness(ref_luma, cur_luma, w, h)
+}
+
+/// Low-pass (3x3 box) green-plane refinement entry point.
+pub fn refine_shift_lk_anisotropic(ref_g: &crate::ffi::F16Plane, cur_g: &crate::ffi::F16Plane, initial: Shift) -> Shift {
+    use crate::f16::f16_to_f32;
+    let w = ref_g.w.min(cur_g.w);
+    let h = ref_g.h.min(cur_g.h);
+    if w < 8 || h < 8 {
+        return initial;
+    }
+    let smooth = |plane: &crate::ffi::F16Plane| -> crate::ffi::F16Plane {
+        let mut out = crate::ffi::F16Plane::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let mut s = 0.0f32;
+                let mut c = 0u32;
+                for dy in -1i32..=1 {
+                    let yy = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                    for dx in -1i32..=1 {
+                        let xx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                        s += f16_to_f32(plane.data[yy * plane.w + xx]);
+                        c += 1;
+                    }
+                }
+                out.data[y * w + x] = crate::f16::f32_to_f16(s / c as f32);
+            }
+        }
+        out
+    };
+    let r = smooth(ref_g);
+    let c = smooth(cur_g);
+    refine_shift_lk(&r, &c, initial)
+}
+
 /// Sub-pixel shift estimation for a tile at a single pyramid level is handled by
 /// the global search; this helper exposes the C SAD kernel for tests.
 pub fn sad_between(a: &[f32], b: &[f32], w: usize, h: usize, dx: i32, dy: i32) -> f32 {

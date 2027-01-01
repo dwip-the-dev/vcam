@@ -230,42 +230,21 @@ static inline float raw_lin_at(const uint16_t *raw, int rw, int rh, int cfa, int
  * a linearized raw patch. rgb must hold dw*dh*3 floats. */
 static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, int gy0, int cfa,
                            float *rgb) {
-    /* Pass 1: green at every pixel. Keep raw centre in slot 0/2 for R/B. */
-    for (int j = 0; j < dh; j++) {
-        for (int i = 0; i < dw; i++) {
-            int idx = j * dw + i;
-            int p = (j + 2) * rpw + (i + 2);
-            int c = cfa_color(cfa, gx0 + i, gy0 + j);
-            float g;
-            float C = rp[p];
-            if (c == 1) {
-                g = C;
-            } else {
-                float W = rp[p - 1], E = rp[p + 1], N = rp[p - rpw], S = rp[p + rpw];
-                float W2 = rp[p - 2], E2 = rp[p + 2], N2 = rp[p - 2 * rpw], S2 = rp[p + 2 * rpw];
-                float corrH = (2.0f * C - W2 - E2);
-                float corrV = (2.0f * C - N2 - S2);
-                float dH = 0.5f * (W + E) + 0.25f * corrH;
-                float dV = 0.5f * (N + S) + 0.25f * corrV;
-                float gradH = fabsf(W - E) + fabsf(corrH);
-                float gradV = fabsf(N - S) + fabsf(corrV);
-                if (gradH < gradV) g = dH;
-                else if (gradV < gradH) g = dV;
-                else g = 0.5f * (dH + dV);
-                if (g < 0.0f) g = 0.0f;
-                float hi = (W > E ? W : E);
-                if (N > hi) hi = N;
-                if (S > hi) hi = S;
-                if (C > hi) hi = C;
-                hi = hi * 1.75f + 1e-4f;
-                if (g > hi) g = hi;
-            }
-            rgb[idx * 3 + 1] = g;
-            rgb[idx * 3 + 0] = C;
-            rgb[idx * 3 + 2] = C;
-        }
+    int n = dw * dh;
+    float *Gh = (float *)calloc((size_t)n, sizeof(float));
+    float *Gv = (float *)calloc((size_t)n, sizeof(float));
+    float *candH = (float *)calloc((size_t)n * 3, sizeof(float));
+    float *candV = (float *)calloc((size_t)n * 3, sizeof(float));
+    int *homH = (int *)calloc((size_t)n, sizeof(int));
+    int *homV = (int *)calloc((size_t)n, sizeof(int));
+    if (!Gh || !Gv || !candH || !candV || !homH || !homV) {
+        free(Gh); free(Gv); free(candH); free(candV); free(homH); free(homV);
+        /* Minimal fallback: leave zeros. */
+        memset(rgb, 0, (size_t)n * 3 * sizeof(float));
+        return;
     }
-    /* Pass 2: colour-difference chroma interpolation. */
+
+    /* Pass 1: directional green estimates + known colour sites. */
     for (int j = 0; j < dh; j++) {
         for (int i = 0; i < dw; i++) {
             int idx = j * dw + i;
@@ -273,64 +252,176 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
             int gx = gx0 + i, gy = gy0 + j;
             int c = cfa_color(cfa, gx, gy);
             float C = rp[p];
-            float g = rgb[idx * 3 + 1];
-            float R, B;
-            if (c == 0) {
-                R = C;
-                float acc = 0.0f; int cnt = 0;
-                if (j > 0 && i > 0)             { int n = idx - dw - 1; int q = p - rpw - 1; acc += rp[q] - rgb[n * 3 + 1]; cnt++; }
-                if (j > 0 && i < dw - 1)        { int n = idx - dw + 1; int q = p - rpw + 1; acc += rp[q] - rgb[n * 3 + 1]; cnt++; }
-                if (j < dh - 1 && i > 0)        { int n = idx + dw - 1; int q = p + rpw - 1; acc += rp[q] - rgb[n * 3 + 1]; cnt++; }
-                if (j < dh - 1 && i < dw - 1)   { int n = idx + dw + 1; int q = p + rpw + 1; acc += rp[q] - rgb[n * 3 + 1]; cnt++; }
-                B = g + (cnt ? acc / (float)cnt : 0.0f);
-            } else if (c == 2) {
-                B = C;
-                float acc = 0.0f; int cnt = 0;
-                if (j > 0 && i > 0)             { int n = idx - dw - 1; int q = p - rpw - 1; acc += rp[q] - rgb[n * 3 + 1]; cnt++; }
-                if (j > 0 && i < dw - 1)        { int n = idx - dw + 1; int q = p - rpw + 1; acc += rp[q] - rgb[n * 3 + 1]; cnt++; }
-                if (j < dh - 1 && i > 0)        { int n = idx + dw - 1; int q = p + rpw - 1; acc += rp[q] - rgb[n * 3 + 1]; cnt++; }
-                if (j < dh - 1 && i < dw - 1)   { int n = idx + dw + 1; int q = p + rpw + 1; acc += rp[q] - rgb[n * 3 + 1]; cnt++; }
-                R = g + (cnt ? acc / (float)cnt : 0.0f);
+            float gh, gv;
+            if (c == 1) {
+                gh = C; gv = C;
             } else {
-                float racc = 0.0f, bacc = 0.0f; int rcnt = 0, bcnt = 0;
-                static const int dirs[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-                for (int d = 0; d < 4; d++) {
-                    int dx = dirs[d][0], dy = dirs[d][1];
-                    int nx = gx + dx, ny = gy + dy;
-                    int ni = idx + dy * dw + dx;
-                    int np = p + dy * rpw + dx;
-                    if (ni < 0 || ni >= dw * dh) continue;
-                    int nc = cfa_color(cfa, nx, ny);
-                    if (nc == 0) { racc += rp[np] - rgb[ni * 3 + 1]; rcnt++; }
-                    else if (nc == 2) { bacc += rp[np] - rgb[ni * 3 + 1]; bcnt++; }
-                }
-                R = g + (rcnt ? racc / (float)rcnt : 0.0f);
-                B = g + (bcnt ? bacc / (float)bcnt : 0.0f);
+                float W = rp[p - 1], E = rp[p + 1], N = rp[p - rpw], S = rp[p + rpw];
+                float W2 = rp[p - 2], E2 = rp[p + 2], N2 = rp[p - 2 * rpw], S2 = rp[p + 2 * rpw];
+                float corrH = 2.0f * C - W2 - E2;
+                float corrV = 2.0f * C - N2 - S2;
+                gh = 0.5f * (W + E) + 0.25f * corrH;
+                gv = 0.5f * (N + S) + 0.25f * corrV;
+                float gradH = fabsf(W - E) + fabsf(corrH);
+                float gradV = fabsf(N - S) + fabsf(corrV);
+                (void)gradH; (void)gradV;
+                if (gh < 0.0f) gh = 0.0f;
+                if (gv < 0.0f) gv = 0.0f;
             }
-            if (R < 0.0f) R = 0.0f;
-            if (B < 0.0f) B = 0.0f;
-            rgb[idx * 3 + 0] = R;
-            rgb[idx * 3 + 2] = B;
+            Gh[idx] = gh;
+            Gv[idx] = gv;
+
+            /* known channels */
+            if (c == 0) { /* red site */
+                candH[idx * 3 + 0] = C;
+                candV[idx * 3 + 0] = C;
+            } else if (c == 2) { /* blue site */
+                candH[idx * 3 + 2] = C;
+                candV[idx * 3 + 2] = C;
+            }
         }
     }
 
-    /* False-color chroma-spike clamp: clamp isolated chroma (R-G, B-G)
-     * spikes against a 3-tap horizontal median. */
+    /* green channels */
+    for (int idx = 0; idx < n; idx++) {
+        candH[idx * 3 + 1] = Gh[idx];
+        candV[idx * 3 + 1] = Gv[idx];
+    }
+
+    /* Pass 2: chroma via colour-difference interpolation for both candidates. */
+    for (int cand = 0; cand < 2; cand++) {
+        float *Cand = (cand == 0) ? candH : candV;
+        const float *Gc = (cand == 0) ? Gh : Gv;
+        for (int j = 0; j < dh; j++) {
+            for (int i = 0; i < dw; i++) {
+                int idx = j * dw + i;
+                int gx = gx0 + i, gy = gy0 + j;
+                int c = cfa_color(cfa, gx, gy);
+                float Gcenter = Gc[idx];
+                for (int ch = 0; ch < 3; ch += 2) { /* 0=R, 2=B */
+                    if (c == ch) continue; /* known */
+                    float sum = 0.0f; int cnt = 0;
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            if (dx == 0 && dy == 0) continue;
+                            int ni = i + dx, nj = j + dy;
+                            if (ni < 0 || ni >= dw || nj < 0 || nj >= dh) continue;
+                            int ngx = gx + dx, ngy = gy + dy;
+                            if (cfa_color(cfa, ngx, ngy) != ch) continue;
+                            int nidx = nj * dw + ni;
+                            float gn = Gc[nidx];
+                            float rawn = rp[(nj + 2) * rpw + (ni + 2)];
+                            sum += rawn - gn;
+                            cnt++;
+                        }
+                    }
+                    if (cnt > 0) Cand[idx * 3 + ch] = Gcenter + sum / (float)cnt;
+                    else Cand[idx * 3 + ch] = Gcenter;
+                    if (Cand[idx * 3 + ch] < 0.0f) Cand[idx * 3 + ch] = 0.0f;
+                }
+            }
+        }
+    }
+
+    /* Pass 3: homogeneity selection (AHD-style). */
+    for (int j = 0; j < dh; j++) {
+        for (int i = 0; i < dw; i++) {
+            int idx = j * dw + i;
+            if (i == 0 || i == dw - 1 || j == 0 || j == dh - 1) {
+                homH[idx] = 0; homV[idx] = 0;
+                continue;
+            }
+            /* distances */
+            int left = idx - 1, right = idx + 1, up = idx - dw, down = idx + dw;
+            float dLH = 0, dRH = 0, dUH = 0, dDH = 0;
+            float dLV = 0, dRV = 0, dUV = 0, dDV = 0;
+            for (int k = 0; k < 3; k++) {
+                float a = candH[idx*3+k] - candH[left*3+k];
+                dLH += a*a;
+                a = candH[idx*3+k] - candH[right*3+k];
+                dRH += a*a;
+                a = candH[idx*3+k] - candH[up*3+k];
+                dUH += a*a;
+                a = candH[idx*3+k] - candH[down*3+k];
+                dDH += a*a;
+
+                a = candV[idx*3+k] - candV[left*3+k];
+                dLV += a*a;
+                a = candV[idx*3+k] - candV[right*3+k];
+                dRV += a*a;
+                a = candV[idx*3+k] - candV[up*3+k];
+                dUV += a*a;
+                a = candV[idx*3+k] - candV[down*3+k];
+                dDV += a*a;
+            }
+            float epsH = (dLH > dRH ? dLH : dRH);
+            float t = (dUV > dDV ? dUV : dDV);
+            if (t < epsH) epsH = t;
+            float epsV = (dLV > dRV ? dLV : dRV);
+            t = (dUH > dDH ? dUH : dDH);
+            if (t < epsV) epsV = t;
+
+            int cH = 0, cV = 0;
+            if (dLH <= epsH) cH++;
+            if (dRH <= epsH) cH++;
+            if (dUH <= epsH) cH++;
+            if (dDH <= epsH) cH++;
+            if (dLV <= epsV) cV++;
+            if (dRV <= epsV) cV++;
+            if (dUV <= epsV) cV++;
+            if (dDV <= epsV) cV++;
+            homH[idx] = cH;
+            homV[idx] = cV;
+        }
+    }
+
+    /* Sum over 3x3 and choose. */
+    for (int j = 0; j < dh; j++) {
+        for (int i = 0; i < dw; i++) {
+            int idx = j * dw + i;
+            int Hsum = 0, Vsum = 0;
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    int ni = i + dx, nj = j + dy;
+                    if (ni < 0 || ni >= dw || nj < 0 || nj >= dh) continue;
+                    int nidx = nj * dw + ni;
+                    Hsum += homH[nidx];
+                    Vsum += homV[nidx];
+                }
+            }
+            if (Hsum > Vsum) {
+                rgb[idx*3+0] = candH[idx*3+0];
+                rgb[idx*3+1] = candH[idx*3+1];
+                rgb[idx*3+2] = candH[idx*3+2];
+            } else if (Vsum > Hsum) {
+                rgb[idx*3+0] = candV[idx*3+0];
+                rgb[idx*3+1] = candV[idx*3+1];
+                rgb[idx*3+2] = candV[idx*3+2];
+            } else {
+                rgb[idx*3+0] = 0.5f * (candH[idx*3+0] + candV[idx*3+0]);
+                rgb[idx*3+1] = 0.5f * (candH[idx*3+1] + candV[idx*3+1]);
+                rgb[idx*3+2] = 0.5f * (candH[idx*3+2] + candV[idx*3+2]);
+            }
+            if (rgb[idx*3+0] < 0.0f) rgb[idx*3+0] = 0.0f;
+            if (rgb[idx*3+1] < 0.0f) rgb[idx*3+1] = 0.0f;
+            if (rgb[idx*3+2] < 0.0f) rgb[idx*3+2] = 0.0f;
+        }
+    }
+
+    /* False-color chroma-spike clamp (retain original behaviour). */
     {
-        size_t n = (size_t)dw * dh;
-        float *cr = (float *)malloc(n * sizeof(float));
-        float *cb = (float *)malloc(n * sizeof(float));
+        float *cr = (float *)malloc((size_t)n * sizeof(float));
+        float *cb = (float *)malloc((size_t)n * sizeof(float));
         if (cr && cb) {
-            for (size_t i = 0; i < n; i++) {
+            for (int i = 0; i < n; i++) {
                 cr[i] = rgb[i * 3 + 0] - rgb[i * 3 + 1];
                 cb[i] = rgb[i * 3 + 2] - rgb[i * 3 + 1];
             }
-            /* estimate sigma for each chroma plane */
             float mean_cr = 0, mean_cb = 0;
-            for (size_t i = 0; i < n; i++) { mean_cr += cr[i]; mean_cb += cb[i]; }
+            for (int i = 0; i < n; i++) { mean_cr += cr[i]; mean_cb += cb[i]; }
             mean_cr /= (float)n; mean_cb /= (float)n;
             float var_cr = 0, var_cb = 0;
-            for (size_t i = 0; i < n; i++) {
+            for (int i = 0; i < n; i++) {
                 float dcr = cr[i] - mean_cr;
                 float dcb = cb[i] - mean_cb;
                 var_cr += dcr * dcr;
@@ -344,12 +435,11 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
             float thr_cb = 2.5f * sig_cb;
             for (int j = 0; j < dh; j++) {
                 for (int i = 0; i < dw; i++) {
-                    size_t idx = (size_t)j * dw + i;
+                    int idx = j * dw + i;
                     int im1 = i > 0 ? i - 1 : 0;
                     int ip1 = i < dw - 1 ? i + 1 : dw - 1;
-                    size_t a = (size_t)j * dw + im1;
-                    size_t c = (size_t)j * dw + ip1;
-                    /* median3 for cr */
+                    int a = j * dw + im1;
+                    int c = j * dw + ip1;
                     float v0 = cr[a], v1 = cr[idx], v2 = cr[c];
                     float med_cr = v0;
                     if ((v1 > v0) ^ (v1 > v2)) med_cr = v1;
@@ -358,7 +448,6 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
                         float sgn = cr[idx] >= med_cr ? 1.0f : -1.0f;
                         cr[idx] = med_cr + sgn * thr_cr;
                     }
-                    /* median3 for cb */
                     v0 = cb[a]; v1 = cb[idx]; v2 = cb[c];
                     float med_cb = v0;
                     if ((v1 > v0) ^ (v1 > v2)) med_cb = v1;
@@ -369,7 +458,7 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
                     }
                 }
             }
-            for (size_t i = 0; i < n; i++) {
+            for (int i = 0; i < n; i++) {
                 rgb[i * 3 + 0] = rgb[i * 3 + 1] + cr[i];
                 rgb[i * 3 + 2] = rgb[i * 3 + 1] + cb[i];
                 if (rgb[i * 3 + 0] < 0.0f) rgb[i * 3 + 0] = 0.0f;
@@ -378,6 +467,8 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
         }
         free(cr); free(cb);
     }
+
+    free(Gh); free(Gv); free(candH); free(candV); free(homH); free(homV);
 }
 
 void vcam_demosaic_accumulate_tile(
@@ -392,6 +483,7 @@ void vcam_demosaic_accumulate_tile(
     int bracket, float bracket_sigma, float clip_level) {
     if (tile_w <= 0 || tile_h <= 0) return;
     if (inv_scale <= 1e-6f) inv_scale = 1.0f;
+    (void)bracket_sigma;
 
     /* Frame-coordinate span of this output tile. */
     float u_first = origin_x + ((float)tile_x + 0.5f) * inv_scale - 0.5f + shift_x;
@@ -424,7 +516,6 @@ void vcam_demosaic_accumulate_tile(
     demosaic_patch(rp, rpw, dw, dh, ox0, oy0, cfa, rgb);
     free(rp);
 
-    float inv_bw = 1.0f / (bracket_sigma > 1e-4f ? bracket_sigma : 0.3f);
     for (int j = 0; j < tile_h; j++) {
         int oy = tile_y + j;
         if (oy >= out_h) break;
@@ -480,13 +571,19 @@ void vcam_demosaic_accumulate_tile(
 
             float w = wm;
             if (bracket) {
-                float t = (L - 0.18f) * inv_bw;
-                float we = expf(-0.5f * t * t);
-                if (we < 0.02f) we = 0.02f;
+                /* Mertens-style exposure fusion weights:
+                 * well-exposedness (Gaussian around 0.5), saturation, clipping penalty. */
+                float we_r = expf(-0.5f * ((r - 0.5f) / 0.2f) * ((r - 0.5f) / 0.2f));
+                float we_g = expf(-0.5f * ((g - 0.5f) / 0.2f) * ((g - 0.5f) / 0.2f));
+                float we_b = expf(-0.5f * ((b - 0.5f) / 0.2f) * ((b - 0.5f) / 0.2f));
+                float we = we_r * we_g * we_b;
+                if (we < 1e-6f) we = 1e-6f;
+                float mean = (r + g + b) / 3.0f;
+                float sat = sqrtf(((r - mean) * (r - mean) + (g - mean) * (g - mean) + (b - mean) * (b - mean)) / 3.0f);
                 float mx = r > g ? r : g;
                 if (b > mx) mx = b;
                 if (mx > clip_level) we *= 0.02f;
-                w *= we;
+                w *= we * (1.0f + sat);
             }
 
             uint32_t wq = (uint32_t)(w * 256.0f + 0.5f);
