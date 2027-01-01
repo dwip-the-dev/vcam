@@ -36,7 +36,15 @@ if [[ "$INSTALL" == "1" ]]; then
     exit 1
   fi
   echo "== installing $APK =="
-  adb install -r "$APK"
+  if ! adb install -r "$APK" 2>&1 | tee /tmp/vcam_install.log; then
+    if grep -q "INSTALL_FAILED_UPDATE_INCOMPATIBLE" /tmp/vcam_install.log; then
+      echo "CI debug signing key changed — uninstalling previous vcam and reinstalling"
+      adb uninstall "$PKG" || true
+      adb install "$APK"
+    else
+      exit 1
+    fi
+  fi
 fi
 
 echo "== granting permissions =="
