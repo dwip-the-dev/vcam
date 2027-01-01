@@ -4,11 +4,14 @@
 The LUT is applied in display-referred sRGB space at the end of the vcam pipeline
 (after tone curve, HSL bands, sharpening). It encodes subtle, tasteful shifts:
 
-  * warm/golden highlight push (high luminance -> +R, -B)
-  * sky/teal twist (blues -> cyan/teal, slightly desaturated)
-  * foliage green -> yellow-green, slightly desaturated
-  * skin protection (red/orange band kept stable, saturation capped)
-  * mild filmic contrast (shadows lifted a touch, highlights rolled)
+  * smoothstep-feathered sky/teal twist (blues -> teal, slightly desaturated)
+  * smoothstep-feathered foliage green -> yellow-green, slightly desaturated
+  * skin protection (red/orange band: hue +0.8 deg, saturation cap via smoothstep)
+  * golden, luma-preserving split-tone highlights toward ~43 deg
+  * cool-teal shadow bias (B>G>R), gated to zero at V=0
+  * anchored endpoints (0->0, 1->1)
+
+Color-only: no value curve (shoulder + PCHIP already shape tone).
 
 Stdlib only. Run:  python3 gen_iphone_magic_lut.py  (writes iphone_magic.cube next to it,
 or pass an output path as argv[1]).
@@ -82,69 +85,65 @@ def hsv_to_rgb(h, s, v):
     return v, p, q
 
 
+def smoothstep(a, b, x):
+    if b == a:
+        return 0.0 if x < a else 1.0
+    t = clamp((x - a) / (b - a))
+    return t * t * (3.0 - 2.0 * t)
+
+
 def twist(r, g, b):
-    # Work in linear light for the luminance math, but hue/sat in a perceptual
-    #-ish space. Input/output are sRGB-encoded display values.
+    # Anchor endpoints exactly so blacks/whites never lift or clip.
+    if r == 0.0 and g == 0.0 and b == 0.0:
+        return 0.0, 0.0, 0.0
+    if r == 1.0 and g == 1.0 and b == 1.0:
+        return 1.0, 1.0, 1.0
     rl, gl, bl = srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)
-    lum = 0.2126 * rl + 0.7152 * gl + 0.0722 * bl
+    y = 0.2126 * rl + 0.7152 * gl + 0.0722 * bl
     h, s, v = rgb_to_hsv(r, g, b)
 
-    # --- filmic contrast on value (very mild) ---
-    # lift shadows, roll highlights
-    nv = v
-    if v < 0.5:
-        nv = v + 0.02 * (0.5 - v)
-    else:
-        nv = v - 0.015 * (v - 0.5)
-    nv = clamp(nv)
-
-    # --- hue twist rules ---
     nh = h
     ns = s
-    # sky/teal: blues (200-260) -> cyan/teal, slightly desaturated
-    if 195.0 <= h <= 265.0:
-        w = 1.0 - abs(h - 230.0) / 35.0
+    nv = v
+
+    # sky/teal: 200-255 deg, smoothstep-feathered window
+    if 200.0 <= h <= 255.0:
+        w = smoothstep(200.0, 212.0, h) * smoothstep(255.0, 243.0, h)
         w = clamp(w, 0.0, 1.0)
-        nh = h - 8.0 * w          # toward cyan
-        ns = s * (1.0 - 0.12 * w)
-    # foliage: greens (90-150) -> yellow-green, slightly desaturated
-    if 90.0 <= h <= 150.0:
-        w = 1.0 - abs(h - 120.0) / 30.0
+        nh = nh - 5.0 * w
+        ns = ns * (1.0 - 0.07 * w)
+
+    # foliage: 85-140 deg (toward yellow), smoothstep-feathered window
+    if 85.0 <= h <= 140.0:
+        w = smoothstep(85.0, 97.0, h) * smoothstep(140.0, 128.0, h)
         w = clamp(w, 0.0, 1.0)
-        nh = h + 6.0 * w          # toward yellow
-        ns = s * (1.0 - 0.10 * w)
-    # warm highlights: high luminance -> gold push
-    if lum > 0.55:
-        tw = (lum - 0.55) / 0.45
-        tw = clamp(tw)
-        # rotate hue of warm-ish pixels toward gold (38-45 deg)
-        if 20.0 <= h <= 70.0 or h >= 330.0:
-            nh = nh + (42.0 - h) * 0.18 * tw if 20.0 <= h <= 70.0 else nh
-        # global warm bias on highlights
-        ns = ns * (1.0 - 0.05 * tw)
-    # skin protection: red/orange band (0-45) saturation cap, hue stable
-    if 0.0 <= h <= 45.0:
-        ns = min(ns, 0.72)
-        # slight warmth
-        nh = nh + 1.0
+        nh = nh - 5.0 * w
+        ns = ns * (1.0 - 0.08 * w)
+
+    # skin protection: 12-42 deg
+    if 12.0 <= h <= 42.0:
+        w = smoothstep(12.0, 16.0, h) * smoothstep(42.0, 38.0, h)
+        w = clamp(w, 0.0, 1.0)
+        nh = nh + 0.8 * w
+        ns = ns - 0.10 * smoothstep(0.55, 0.9, ns) * w
+
+    # golden highlights: luma-preserving split-tone toward ~43 deg
+    my = smoothstep(0.60, 0.65, y) * (1.0 - smoothstep(0.88, 0.92, y))
+    mc = smoothstep(0.05, 0.15, s)
+    mw = clamp(my * mc, 0.0, 1.0)
+    if mw > 0.0:
+        nh = nh + (43.0 - nh) * (0.35 * mw)
+        ns = ns + (0.07 - ns) * (0.5 * mw)
+        ns = clamp(ns, 0.0, 1.0)
 
     ns = clamp(ns, 0.0, 1.0)
     nr, ng, nb = hsv_to_rgb(nh, ns, nv)
 
-    # --- highlight warmth in RGB (additive, subtle) ---
-    if lum > 0.6:
-        tw = (lum - 0.6) / 0.4
-        tw = clamp(tw)
-        nr = clamp(nr + 0.03 * tw)
-        nb = clamp(nb - 0.02 * tw)
-
-    # --- shadow lift (filmic) ---
-    if lum < 0.25:
-        sl = (0.25 - lum) / 0.25
-        sl = clamp(sl)
-        nr = clamp(nr + 0.012 * sl)
-        ng = clamp(ng + 0.010 * sl)
-        nb = clamp(nb + 0.014 * sl)
+    # cool-teal shadow bias (gated to zero at V=0)
+    mask = smoothstep(0.0, 0.08, y) * (1.0 - smoothstep(0.12, 0.35, y))
+    nr = clamp(nr + 0.000 * mask)
+    ng = clamp(ng + 0.003 * mask)
+    nb = clamp(nb + 0.006 * mask)
 
     return nr, ng, nb
 

@@ -92,6 +92,12 @@ void vcam_blur_v(const float *src, float *dst, int w, int h, const float *kernel
 void vcam_box_blur_h(const float *src, float *dst, int w, int h, int radius);
 void vcam_box_blur_v(const float *src, float *dst, int w, int h, int radius);
 
+/* Edge-preserving guided filter (He et al.). guide is the edge guide; src is
+ * the input to be filtered; sigma_map (optional) provides per-pixel residual
+ * sigma so epsilon = (range_k * sigma)^2. Box-filter radius. */
+void vcam_guided_filter(const float *src, const float *guide, const float *sigma_map,
+                        float *dst, int w, int h, int radius, float range_k);
+
 #ifdef __cplusplus
 }
 #endif

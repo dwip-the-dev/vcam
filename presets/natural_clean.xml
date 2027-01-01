@@ -15,7 +15,7 @@
     <point x="0.75" y="0.75"/>
     <point x="1.0" y="1.0"/>
   </tone_curve>
-  <effects halation="0.0" halation_threshold="0.88" halation_radius="14.0"/>
+  <effects halation="0.0" halation_threshold="0.88" halation_radius="14.0" vignette="0.0"/>
   <detail sharpen="0.45" radius="1.2" clarity="0.08"/>
   <lut file="none" strength="0.0"/>
   <output format="jpeg" jpeg_quality="96" chroma_444="true"/>

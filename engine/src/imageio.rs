@@ -262,7 +262,7 @@ mod tests {
         let jpg = encode_jpeg_planes(&img, 97, true).unwrap();
         let (rgb, w, h) = decode_image_rgb8(&jpg).unwrap();
         assert_eq!((w, h), (32, 24));
-        assert!((rgb[0] as i32 - 0).abs() <= 6);
+        assert!((rgb[0] as i32).abs() <= 6);
         assert!((rgb[(10 * 32 + 20) * 3] as i32 - (20.0 * 255.0 / 31.0) as i32).abs() <= 8);
     }
 

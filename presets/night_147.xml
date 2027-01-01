@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <vcam_preset version="1" id="night_147" name="Night 147">
   <capture mode="night" burst_frames="8" max_detail_frames="24" zsl="false" awb="true" jw="true" exposure_bias_ev="0.0" raw="auto" front="natural"/>
-  <denoise luma="0.55" chroma="0.75" iso_ramp_start="1600.0" iso_ramp_end="9600.0" temporal="0.85" deghost="1.2"/>
+  <denoise luma="0.55" chroma="0.75" iso_ramp_start="800.0" iso_ramp_end="12800.0" temporal="0.85" deghost="1.2"/>
   <tone exposure_ev="0.18" contrast="0.1" highlights="-0.45" shadows="0.34" blacks="-0.06" whites="0.0" shoulder="0.82"/>
   <white_balance temperature="-0.06" tint="0.02"/>
   <color vibrance="0.12" saturation="0.02">
@@ -15,7 +15,7 @@
     <point x="0.8" y="0.84"/>
     <point x="1.0" y="1.0"/>
   </tone_curve>
-  <effects halation="0.22" halation_threshold="0.78" halation_radius="22.0"/>
+  <effects halation="0.22" halation_threshold="0.92" halation_radius="22.0" vignette="0.25"/>
   <detail sharpen="0.45" radius="1.2" clarity="0.12"/>
   <lut file="none" strength="0.0"/>
   <output format="jpeg" jpeg_quality="98" chroma_444="true"/>

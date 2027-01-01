@@ -2,15 +2,24 @@ package com.dwip.vcam.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,21 +29,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,17 +56,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.IconButton
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.dwip.vcam.ui.theme.VcamLavender
 import com.dwip.vcam.ui.theme.VcamOnLavender
 import com.dwip.vcam.ui.theme.VcamOutline
 import com.dwip.vcam.ui.theme.VcamSurfaceHigh
 import java.util.Locale
 
-/** Compact pill that sits on top of the viewfinder (translucent dark, or lavender when active). */
+private val GlassStroke = Brush.linearGradient(
+    listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f), Color.Transparent)
+)
+
+/** Compact pill that sits on top of the viewfinder. Resting = surfaceContainerHigh, active = secondaryContainer. */
 @Composable
 fun OverlayPill(
     text: String,
@@ -65,22 +79,31 @@ fun OverlayPill(
     contentDescription: String? = null,
     trailingIcon: ImageVector? = null
 ) {
+    val haptics = LocalHapticFeedback.current
     val bg by animateColorAsState(
-        if (active) MaterialTheme.colorScheme.primaryContainer else Color.Black.copy(alpha = 0.50f),
+        targetValue = if (active) MaterialTheme.colorScheme.secondaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = tween(220),
         label = "pillBg"
     )
-    val fg = if (active) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+    val fg = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+    val scale by animateFloatAsState(if (active) 1.04f else 1f, animationSpec = spring(dampingRatio = 0.7f), label = "pillScale")
+
     Row(
         modifier = modifier
-            .height(38.dp)
+            .height(36.dp)
+            .scale(scale)
             .clip(RoundedCornerShape(50))
-            .background(bg)
-            .border(1.dp, if (active) Color.Transparent else Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+            .background(bg.copy(alpha = if (active) 1f else 0.82f))
+            .border(1.dp, if (active) Color.Transparent else VcamOutline.copy(alpha = 0.55f), RoundedCornerShape(50))
             .then(
-                if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
+                if (onClick != null) Modifier.clickable(role = Role.Button) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                } else Modifier
             )
             .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -100,7 +123,7 @@ fun OverlayPill(
     }
 }
 
-/** M3-dark tonal circular button (56dp by default). */
+/** M3-dark tonal circular button (56dp by default) with press scale + haptics. */
 @Composable
 fun TonalCircleButton(
     icon: ImageVector,
@@ -112,12 +135,28 @@ fun TonalCircleButton(
     container: Color = VcamSurfaceHigh,
     tint: Color = Color.White
 ) {
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.90f else 1f, animationSpec = spring(dampingRatio = 0.6f), label = "tonalScale")
+
     Box(
         modifier = modifier
             .size(size)
+            .scale(scale)
             .clip(CircleShape)
-            .background(container)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .background(container.copy(alpha = 0.86f))
+            .border(1.dp, GlassStroke, CircleShape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
             .semantics { this.contentDescription = contentDescription }
             .alpha(if (enabled) 1f else 0.45f),
         contentAlignment = Alignment.Center
@@ -126,7 +165,7 @@ fun TonalCircleButton(
     }
 }
 
-/** Outlined pill with N text segments (mockup "Quick settings" style). */
+/** Outlined pill with N text segments. */
 @Composable
 fun SegmentedPill(
     options: List<String>,
@@ -135,12 +174,13 @@ fun SegmentedPill(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
+    val haptics = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .height(42.dp)
             .clip(RoundedCornerShape(50))
-            .background(Color.Transparent)
-            .border(1.dp, VcamOutline, RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f))
+            .border(1.dp, VcamOutline.copy(alpha = 0.6f), RoundedCornerShape(50))
             .padding(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -148,10 +188,12 @@ fun SegmentedPill(
             val selected = index == selectedIndex
             val bg by animateColorAsState(
                 if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                animationSpec = tween(200),
                 label = "segBg"
             )
             val fg by animateColorAsState(
                 if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = tween(200),
                 label = "segFg"
             )
             Box(
@@ -160,7 +202,10 @@ fun SegmentedPill(
                     .height(36.dp)
                     .clip(RoundedCornerShape(50))
                     .background(bg)
-                    .clickable(enabled = enabled, role = Role.Tab) { onSelect(index) },
+                    .clickable(enabled = enabled, role = Role.Tab) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(index)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -195,20 +240,36 @@ fun ShutterButton(
     isVideoMode: Boolean = false,
     enabled: Boolean = true
 ) {
+    val haptics = LocalHapticFeedback.current
     val ringSize = 84.dp
     val ringStroke = 4.5.dp
     val innerDiameter = 62.dp
     val p by animateFloatAsState(targetValue = progress.coerceIn(0f, 1f), animationSpec = tween(180), label = "progress")
     val innerScale by animateFloatAsState(if (busy) 0.86f else 1f, animationSpec = tween(160), label = "shutterScale")
+    val pressScale by animateFloatAsState(if (busy) 1f else 1f, label = "shutterPress")
     val innerColor = when {
         isVideoMode && isVideoRecording -> Color(0xFFFF5252)
         isVideoMode -> VcamLavender
         else -> VcamLavender
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val outerScale by animateFloatAsState(if (pressed && enabled) 0.94f else 1f, animationSpec = spring(dampingRatio = 0.6f), label = "shutterOuter")
+
     Box(
         modifier = modifier
             .size(ringSize)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .scale(outerScale)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                }
+            )
             .semantics { contentDescription = if (busy) "Capturing" else "Shutter" },
         contentAlignment = Alignment.Center
     ) {
@@ -216,9 +277,8 @@ fun ShutterButton(
             val stroke = ringStroke.toPx()
             val inset = stroke / 2f
             val arcSize = Size(size.width - stroke, size.height - stroke)
-            // base ring
             drawArc(
-                color = Color.White.copy(alpha = 0.30f),
+                color = Color.White.copy(alpha = 0.22f),
                 startAngle = 0f, sweepAngle = 360f, useCenter = false,
                 topLeft = Offset(inset, inset), size = arcSize,
                 style = Stroke(width = stroke, cap = StrokeCap.Round)
@@ -236,7 +296,6 @@ fun ShutterButton(
                 )
             }
         }
-        // inner disc
         Box(
             modifier = Modifier
                 .size(innerDiameter)
@@ -251,7 +310,6 @@ fun ShutterButton(
             } else if (isVideoMode) {
                 Box(Modifier.size(26.dp).clip(CircleShape).background(VcamOnLavender))
             } else {
-                // subtle inner ring like the mockup
                 Box(
                     Modifier
                         .size(innerDiameter - 6.dp)
@@ -323,9 +381,14 @@ fun RowScope.WeightedSpacer() {
 
 @Composable
 fun SmallIconPillButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val haptics = LocalHapticFeedback.current
     IconButton(
-        onClick = onClick,
-        modifier = modifier.size(40.dp).clip(CircleShape).background(VcamSurfaceHigh)
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        modifier = modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f))
+            .border(1.dp, VcamOutline.copy(alpha = 0.5f), CircleShape)
     ) {
         Icon(icon, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(20.dp))
     }

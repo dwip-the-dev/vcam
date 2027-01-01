@@ -126,50 +126,42 @@ def build_profile(d, profile):
     exposure = 0.06
 
     if profile == "iphone14_ultra_pixel":
-        # "iPhone 14 Ultra Pixel": Pixel-style contrast + iPhone-warm rendering.
-        # Pixel color transform (pref_color_transform_key=5) → punchy CCM.
-        # Decoded native blobs: contrast_1 (double), lib_red/lib_green (float)
-        # nudge the curve/CCM/temperature instead of the old hard-coded offsets.
-        lib_red_factor = (lib_red - 1.0) if lib_red is not None else 0.0
-        lib_green_factor = (lib_green - 1.0) if lib_green is not None else 0.0
-        # damp the green gain: a 2.0 native gain is an internal multiplier, not
-        # a 2x output boost; keep its effect subtle.
-        green_damped = lib_green_factor * 0.05
+        # "iPhone 14 Ultra Pixel": research-corrected iPhone Natural values
+        # (see docs/research/re_iphone_color_IPHONE_COLOR_TUNING.md).
         params = dict(
             mode="day",
-            burst_frames=max(5, min(15, frames)),
+            burst_frames=15,
             max_detail_frames=24,
-            denoise_luma=round(0.24 + 0.18 * noise_coeff, 3),
-            denoise_chroma=round(0.42 + 0.30 * noise_coeff, 3),
+            denoise_luma=0.33,
+            denoise_chroma=0.57,
             temporal=0.68,
             deghost=1.1,
-            exposure=round(exposure + 0.06, 3),
-            contrast=round(contrast + (contrast_1 if contrast_1 else 0.06), 3),
-            highlights=-0.26,
-            shadows=0.20,
-            blacks=round(blacks - 0.03, 3),
-            whites=0.10,
-            shoulder=round(0.84 - 0.005 * (pwhites - 200) / 50.0, 3),
-            temperature=round(0.09 + 0.05 * lib_red_factor, 3),
-            tint=-0.015,
-            vibrance=round(min(0.32, 0.18 + 0.10 * (sat - 0.9) / 0.1 + 0.04 * (dr - 1.0) + 0.05 * lib_red_factor), 3),
-            saturation=round(min(0.2, 0.05 + 0.04 * (dr + db - 2.0)), 3),
-            ccm=[
-                round(1.07 + 0.05 * (dr - 1.0) + 0.05 * lib_red_factor, 3), -0.045, -0.025,
-                -0.030, round(1.055 + green_damped, 3), -0.025,
-                -0.015, -0.045, round(1.085 + 0.05 * (db - 1.0), 3),
-            ],
+            exposure=0.08,
+            contrast=0.15,
+            highlights=-0.16,
+            shadows=0.10,
+            blacks=-0.02,
+            whites=0.12,
+            shoulder=0.86,
+            temperature=0.09,
+            tint=-0.005,
+            vibrance=0.14,
+            saturation=0.02,
+            ccm=[1.063, -0.057, -0.006, -0.017, 1.023, -0.006, -0.017, -0.057, 1.074],
             hsl=dict(
-                red=(0.0, round(0.08 + 0.04 * lib_red_factor, 3), 0.02),
-                orange=(-0.02, 0.16, 0.08), yellow=(-0.02, 0.08, 0.03),
-                green=(0.05, round(0.10 + green_damped, 3), 0.03),
-                aqua=(0.04, 0.14, 0.02), blue=(-0.22, 0.16, -0.03),
-                purple=(0.0, 0.05, 0.0), magenta=(0.0, 0.02, 0.0),
+                red=(0.03, -0.05, 0.02),
+                orange=(0.05, -0.08, 0.22),
+                yellow=(-0.08, -0.04, 0.03),
+                green=(-0.14, -0.10, 0.02),
+                aqua=(-0.05, 0.02, 0.01),
+                blue=(-0.18, -0.08, 0.02),
+                purple=(0.0, -0.02, 0.0),
+                magenta=(0.0, -0.04, 0.0),
             ),
-            curve=[(0.0, 0.0), (0.20, 0.185), (0.50, 0.535), (0.80, 0.855), (1.0, 1.0)],
-            halation=0.10, hal_thr=0.84, hal_radius=18.0,
-            sharpen=0.62, radius=1.1, clarity=0.22,
-            lut=("none", 0.0),
+            curve=[(0.0, 0.0), (0.1, 0.115), (0.25, 0.27), (0.5, 0.52), (0.7, 0.715), (0.85, 0.87), (1.0, 1.0)],
+            halation=0.08, hal_thr=0.82, hal_radius=22.0,
+            sharpen=0.45, radius=1.0, clarity=0.12,
+            lut=("iphone_magic.cube", 0.30),
             jpeg=qjpg if qjpg >= 90 else 97,
         )
     else:

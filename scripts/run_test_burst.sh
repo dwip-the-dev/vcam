@@ -14,7 +14,7 @@ if [[ ! -f "$PRESET" ]]; then
     exit 1
 fi
 
-WORK_DIR="$(mktemp -d /tmp/vcam_burst_run.XXXXXX)"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vcam_burst_run.XXXXXX")"
 echo "work dir: $WORK_DIR"
 BURST_DIR="$WORK_DIR/burst"
 mkdir -p "$BURST_DIR"

@@ -122,7 +122,13 @@ pub fn decode_dng(bytes: &[u8]) -> Result<DngImage, String> {
         return Err("invalid TIFF magic".into());
     }
     let ifd_off = t.u32(4)? as usize;
+    if ifd_off + 2 > bytes.len() {
+        return Err("DNG IFD out of bounds".into());
+    }
     let n_entries = t.u16(ifd_off)? as usize;
+    if ifd_off + 2 + n_entries * 12 > bytes.len() {
+        return Err("DNG IFD truncated".into());
+    }
     let mut tags: std::collections::HashMap<u16, (usize, u16, u32)> = std::collections::HashMap::new();
     for i in 0..n_entries {
         let e = ifd_off + 2 + i * 12;
@@ -133,132 +139,185 @@ pub fn decode_dng(bytes: &[u8]) -> Result<DngImage, String> {
     }
     let get_u32_1 = |tag: u16, default: Option<u32>| -> Result<u32, String> {
         if let Some(&(e, typ, cnt)) = tags.get(&tag) {
+            if cnt == 0 {
+                return default.ok_or_else(|| format!("missing required TIFF tag {tag}"));
+            }
             let v = t.values_u32(e, typ, cnt.min(1))?;
-            Ok(*v.first().unwrap_or(&0))
+            Ok(*v.first().unwrap_or(&default.unwrap_or(0)))
         } else {
             default.ok_or_else(|| format!("missing required TIFF tag {tag}"))
         }
     };
     let width = get_u32_1(256, None)? as usize;
     let height = get_u32_1(257, None)? as usize;
+    if width == 0 || height == 0 {
+        return Err("invalid DNG dimensions".into());
+    }
     let compression = get_u32_1(259, Some(1))?;
     if compression != 1 {
         return Err(format!("compressed DNG (Compression={compression}) is not supported; export an uncompressed DNG"));
     }
-    let photo = get_u32_1(262, None)?;
+    let photo = get_u32_1(262, Some(32803))?;
     let spp = get_u32_1(277, Some(1))? as usize;
     if tags.contains_key(&324) {
         return Err("tiled DNG layout is not supported (strip layout only)".into());
     }
     // strips
     let strip_offsets = match tags.get(&273) {
-        Some(&(e, typ, cnt)) => t.values_u32(e, typ, cnt)?,
+        Some(&(e, typ, cnt)) => {
+            if cnt == 0 { return Err("DNG has no StripOffsets".into()); }
+            t.values_u32(e, typ, cnt)?
+        }
         None => return Err("DNG has no StripOffsets".into()),
     };
     let strip_counts = match tags.get(&279) {
-        Some(&(e, typ, cnt)) => t.values_u32(e, typ, cnt)?,
+        Some(&(e, typ, cnt)) => {
+            if cnt == 0 { return Err("DNG has no StripByteCounts".into()); }
+            t.values_u32(e, typ, cnt)?
+        }
         None => return Err("DNG has no StripByteCounts".into()),
     };
-    let mut raw_bytes = Vec::with_capacity(width * height * spp * 2);
+    let mut raw_bytes = Vec::new();
     for (i, off) in strip_offsets.iter().enumerate() {
         let cnt = *strip_counts.get(i).unwrap_or(&0) as usize;
         let off = *off as usize;
-        if off + cnt > bytes.len() {
+        if cnt == 0 || off + cnt > bytes.len() {
             return Err("DNG strip out of bounds".into());
         }
         raw_bytes.extend_from_slice(&bytes[off..off + cnt]);
     }
-    if raw_bytes.len() < width * height * spp * 2 {
-        return Err(format!("DNG pixel data too short ({} < {})", raw_bytes.len(), width * height * spp * 2));
-    }
-    let read_u16 = |i: usize| -> u16 {
-        let b = &raw_bytes[i * 2..i * 2 + 2];
+    let bits = {
+        let b = get_u32_1(258, Some(16))? as usize;
+        if b == 0 || b > 16 { 16 } else { b }
+    };
+    let default_white = ((1u32 << bits) as f32 - 1.0).max(1.0);
+    let read_u16 = |raw: &[u8], i: usize| -> u16 {
+        let off = i * 2;
+        if off + 2 > raw.len() { return 0; }
+        let b = &raw[off..off + 2];
         if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) }
+    };
+
+    let parse_black = |tags: &std::collections::HashMap<u16, (usize, u16, u32)>, t: &Tiff| -> f32 {
+        if let Some(&(e, typ, cnt)) = tags.get(&50714) {
+            if cnt > 0 {
+                if typ == 5 || typ == 10 {
+                    if let Ok(v) = t.values_rational(e, typ, cnt) {
+                        if !v.is_empty() {
+                            return (v.iter().sum::<f64>() / v.len() as f64) as f32;
+                        }
+                    }
+                } else if let Ok(v) = t.values_u32(e, typ, cnt) {
+                    if !v.is_empty() {
+                        return (v.iter().sum::<u32>() as f64 / v.len() as f64) as f32;
+                    }
+                }
+            }
+        }
+        0.0
+    };
+    let parse_white = |tags: &std::collections::HashMap<u16, (usize, u16, u32)>, t: &Tiff, default: f32| -> f32 {
+        for &tag in &[50717u16, 42113u16] {
+            if let Some(&(e, typ, cnt)) = tags.get(&tag) {
+                if cnt > 0 {
+                    let vals: Vec<f64> = if typ == 5 || typ == 10 {
+                        t.values_rational(e, typ, cnt).unwrap_or_default()
+                    } else {
+                        t.values_u32(e, typ, cnt).unwrap_or_default().into_iter().map(|x| x as f64).collect()
+                    };
+                    if let Some(&first) = vals.first() {
+                        if first > 0.0 && first.is_finite() {
+                            return first as f32;
+                        }
+                    }
+                }
+            }
+        }
+        default
     };
 
     match photo {
         32803 => {
-            // CFA
             if spp != 1 {
                 return Err("CFA DNG must have SamplesPerPixel=1".into());
             }
+            if raw_bytes.len() < width * height * 2 {
+                return Err(format!("DNG pixel data too short ({} < {})", raw_bytes.len(), width * height * 2));
+            }
             let mut cfa = 0u8;
             if let Some(&(e, typ, cnt)) = tags.get(&33422) {
-                let pat = t.values_u32(e, typ, cnt)?;
-                let key = pat.iter().take(4).map(|&v| v as u8).collect::<Vec<u8>>();
-                cfa = match key.as_slice() {
-                    [0, 1, 1, 2] => 0,
-                    [1, 0, 2, 1] => 1,
-                    [1, 2, 0, 1] => 2,
-                    [2, 1, 1, 0] => 3,
-                    _ => return Err("unsupported CFA pattern (expected RGGB/GRBG/GBRG/BGGR)".into()),
-                };
-            }
-            let mut black = 0.0f32;
-            if let Some(&(e, typ, cnt)) = tags.get(&50714) {
-                if typ == 5 || typ == 10 {
-                    let v = t.values_rational(e, typ, cnt)?;
-                    black = (v.iter().sum::<f64>() / v.len().max(1) as f64) as f32;
-                } else {
-                    let v = t.values_u32(e, typ, cnt)?;
-                    black = (v.iter().sum::<u32>() as f64 / v.len().max(1) as f64) as f32;
-                }
-            } else if let Some(&(e, typ, cnt)) = tags.get(&50713) {
-                // BlackLevelRepeatDim + BlackLevel
-                if let Some(&(be, btyp, bcnt)) = tags.get(&50714) {
-                    let _ = (e, typ, cnt);
-                    if btyp == 5 || btyp == 10 {
-                        let v = t.values_rational(be, btyp, bcnt)?;
-                        black = (v.iter().sum::<f64>() / v.len().max(1) as f64) as f32;
-                    } else {
-                        let v = t.values_u32(be, btyp, bcnt)?;
-                        black = (v.iter().sum::<u32>() as f64 / v.len().max(1) as f64) as f32;
+                if cnt >= 4 {
+                    if let Ok(pat) = t.values_u32(e, typ, cnt) {
+                        let key = pat.iter().take(4).map(|&v| v as u8).collect::<Vec<u8>>();
+                        cfa = match key.as_slice() {
+                            [0, 1, 1, 2] => 0,
+                            [1, 0, 2, 1] => 1,
+                            [1, 2, 0, 1] => 2,
+                            [2, 1, 1, 0] => 3,
+                            _ => 0,
+                        };
                     }
                 }
             }
-            let white = if let Some(&(e, typ, cnt)) = tags.get(&42113) {
-                let v = if typ == 5 || typ == 10 { t.values_rational(e, typ, cnt)? } else { t.values_u32(e, typ, cnt)?.into_iter().map(|x| x as f64).collect() };
-                *v.first().unwrap_or(&65535.0) as f32
-            } else {
-                65535.0
-            };
+            let black = parse_black(&tags, &t);
+            let white = parse_white(&tags, &t, default_white).max(black + 1.0);
             let mut wb = [1.0f32; 3];
             if let Some(&(e, typ, cnt)) = tags.get(&50728) {
-                if (typ == 5 || typ == 10) && cnt >= 3 {
-                    let v = t.values_rational(e, typ, cnt)?;
-                    if v[0] > 0.0 && v[1] > 0.0 && v[2] > 0.0 {
-                        wb = [(v[1] / v[0]) as f32, 1.0, (v[1] / v[2]) as f32];
+                if cnt >= 3 {
+                    let vals: Vec<f64> = if typ == 5 || typ == 10 {
+                        t.values_rational(e, typ, cnt).unwrap_or_default()
+                    } else {
+                        t.values_u32(e, typ, cnt).unwrap_or_default().into_iter().map(|x| x as f64).collect()
+                    };
+                    if vals.len() >= 3 && vals[0] > 0.0 && vals[1] > 0.0 && vals[2] > 0.0 {
+                        wb = [(vals[1] / vals[0]) as f32, 1.0, (vals[1] / vals[2]) as f32];
                     }
                 }
             }
             let mut ccm = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
             if let Some(&(e, typ, cnt)) = tags.get(&50721) {
-                if (typ == 10 || typ == 5) && cnt >= 9 {
-                    let v = t.values_rational(e, typ, cnt)?;
-                    for i in 0..9 {
-                        ccm[i] = v[i] as f32;
+                if cnt >= 9 {
+                    let vals: Vec<f64> = if typ == 5 || typ == 10 {
+                        t.values_rational(e, typ, cnt).unwrap_or_default()
+                    } else {
+                        t.values_u32(e, typ, cnt).unwrap_or_default().into_iter().map(|x| x as f64).collect()
+                    };
+                    if vals.len() >= 9 {
+                        for i in 0..9 {
+                            if vals[i].is_finite() {
+                                ccm[i] = vals[i] as f32;
+                            }
+                        }
                     }
                 }
             }
             let mut raw16 = Vec::with_capacity(width * height);
             for i in 0..width * height {
-                raw16.push(read_u16(i));
+                raw16.push(read_u16(&raw_bytes, i));
             }
-            Ok(DngImage::Cfa(DngCfa { width, height, cfa, raw16, black, white: white.max(black + 1.0), wb, ccm }))
+            Ok(DngImage::Cfa(DngCfa { width, height, cfa, raw16, black, white, wb, ccm }))
         }
         34892 => {
             if spp != 3 {
                 return Err("LinearRaw DNG must have SamplesPerPixel=3".into());
             }
             let n = width * height;
+            if raw_bytes.len() < n * 6 {
+                return Err(format!("DNG pixel data too short ({} < {})", raw_bytes.len(), n * 6));
+            }
+            let black = parse_black(&tags, &t);
+            let white = parse_white(&tags, &t, default_white).max(black + 1.0);
+            let inv_range = 1.0 / (white - black).max(1.0);
             let mut r = vec![0.0f32; n];
             let mut g = vec![0.0f32; n];
             let mut b = vec![0.0f32; n];
-            let inv = 1.0 / 65535.0;
             for i in 0..n {
-                r[i] = read_u16(i * 3) as f32 * inv;
-                g[i] = read_u16(i * 3 + 1) as f32 * inv;
-                b[i] = read_u16(i * 3 + 2) as f32 * inv;
+                let rv = read_u16(&raw_bytes, i * 3) as f32;
+                let gv = read_u16(&raw_bytes, i * 3 + 1) as f32;
+                let bv = read_u16(&raw_bytes, i * 3 + 2) as f32;
+                r[i] = ((rv - black) * inv_range).clamp(0.0, 4.0);
+                g[i] = ((gv - black) * inv_range).clamp(0.0, 4.0);
+                b[i] = ((bv - black) * inv_range).clamp(0.0, 4.0);
             }
             Ok(DngImage::Linear(DngLinear { width, height, r, g, b }))
         }
@@ -297,10 +356,15 @@ pub fn write_linear_dng(r: &[f32], g: &[f32], b: &[f32], w: usize, h: usize, mod
     if r.len() < n || g.len() < n || b.len() < n {
         return Err("write_linear_dng: plane size mismatch".into());
     }
+    // Preserve highlight headroom: store scene-linear values up to 4x in the
+    // 16-bit container (WhiteLevel is written as 65535/4), so bright values
+    // above 1.0 survive instead of being hard-clipped.
+    const HEADROOM: f32 = 4.0;
+    const SCALE: f32 = 65535.0 / HEADROOM;
     let mut data = Vec::with_capacity(n * 6);
     for i in 0..n {
         for v in [r[i], g[i], b[i]] {
-            let q = (v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16;
+            let q = (v.clamp(0.0, HEADROOM) * SCALE + 0.5) as u16;
             data.extend_from_slice(&q.to_le_bytes());
         }
     }
@@ -345,7 +409,7 @@ pub fn write_linear_dng(r: &[f32], g: &[f32], b: &[f32], w: usize, h: usize, mod
     put_rational(&mut neu, 1, 1);
     entries.push(IfdEntry { tag: 50728, typ: 5, count: 3, blob: neu });
     entries.push(IfdEntry { tag: 50778, typ: 3, count: 1, blob: u16s(&[21]) });
-    entries.push(IfdEntry { tag: 50717, typ: 3, count: 3, blob: u16s(&[65535, 65535, 65535]) });
+    entries.push(IfdEntry { tag: 50717, typ: 3, count: 3, blob: u16s(&[16384, 16384, 16384]) });
     entries.push(IfdEntry { tag: 50829, typ: 4, count: 4, blob: u32s(&[0, 0, h as u32, w as u32]) });
     entries.sort_by_key(|e| e.tag);
 

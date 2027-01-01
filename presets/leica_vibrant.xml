@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Leica Vibrant-inspired (research-corrected) -->
+<vcam_preset version="1" id="leica_vibrant" name="Leica Vibrant">
+  <capture mode="day" burst_frames="5" max_detail_frames="15" zsl="true" awb="true" jw="true" exposure_bias_ev="0.0" raw="auto" front="natural"/>
+  <denoise luma="0.35" chroma="0.55" iso_ramp_start="1600.0" iso_ramp_end="9600.0" temporal="0.7" deghost="1.0"/>
+  <tone exposure_ev="0.03" contrast="0.10" highlights="-0.15" shadows="0.10" blacks="0.0" whites="0.03" shoulder="0.85"/>
+  <white_balance temperature="0.02" tint="0.01"/>
+  <color vibrance="0.20" saturation="0.06">
+    <ccm r00="1.07" r01="-0.03" r02="-0.04" r10="-0.03" r11="1.07" r12="-0.04" r20="-0.02" r21="-0.05" r22="1.10"/>
+    <hsl red_hue="0.0" red_sat="0.02" red_lum="0.0" orange_hue="0.0" orange_sat="0.10" orange_lum="0.05" yellow_hue="-0.02" yellow_sat="0.08" yellow_lum="0.03" green_hue="0.06" green_sat="0.18" green_lum="0.02" aqua_hue="0.04" aqua_sat="0.16" aqua_lum="0.02" blue_hue="-0.20" blue_sat="0.22" blue_lum="-0.02" purple_hue="0.0" purple_sat="0.0" purple_lum="0.0" magenta_hue="0.0" magenta_sat="0.0" magenta_lum="0.0"/>
+  </color>
+  <tone_curve>
+    <point x="0.0" y="0.0"/>
+    <point x="0.25" y="0.245"/>
+    <point x="0.5" y="0.51"/>
+    <point x="0.75" y="0.785"/>
+    <point x="1.0" y="1.0"/>
+  </tone_curve>
+  <effects halation="0.03" halation_threshold="0.87" halation_radius="18.0" vignette="0.25"/>
+  <detail sharpen="0.5" radius="1.1" clarity="0.12"/>
+  <lut file="leica_authentic.cube" strength="0.15"/>
+  <output format="jpeg" jpeg_quality="97" chroma_444="true"/>
+</vcam_preset>

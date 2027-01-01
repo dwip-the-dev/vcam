@@ -245,6 +245,71 @@ pub fn estimate_shift_coarse(anchor: &Pyramid, frame: &Pyramid) -> Shift {
     Shift { dx: fdx, dy: fdy, confidence: 0.6, rmse: 0.05 }
 }
 
+/// Per-tile coarse shift field (HDR+ style). Returns one `Shift` per tile of
+/// `tile_size` pixels on the level-0 (half-res) pyramid grid, searched in a
+/// small neighbourhood around the global coarse estimate. Shifts are in
+/// full-resolution pixels (anchor -> frame).
+pub fn estimate_shift_tiles(anchor: &Pyramid, frame: &Pyramid, tile_size: usize) -> Vec<Shift> {
+    let nlev = anchor.levels.len().min(frame.levels.len());
+    if nlev == 0 {
+        return Vec::new();
+    }
+    let lvl = 0usize;
+    let (w, h) = anchor.dims[lvl];
+    if w < 8 || h < 8 {
+        return Vec::new();
+    }
+    let a = &anchor.levels[lvl];
+    let b = &frame.levels[lvl];
+    let ts = tile_size.max(8) / 2; // level-0 (half-res) tile size
+    let ts = ts.max(8);
+    let tiles_x = w.div_ceil(ts);
+    let tiles_y = h.div_ceil(ts);
+    let global = estimate_shift_coarse(anchor, frame);
+    let ghx = (global.dx / 2.0).round() as i32;
+    let ghy = (global.dy / 2.0).round() as i32;
+    let mut out = Vec::with_capacity(tiles_x * tiles_y);
+    for ty in 0..tiles_y {
+        for tx in 0..tiles_x {
+            let x0 = (tx * ts) as i32;
+            let y0 = (ty * ts) as i32;
+            let tw = ts.min(w - x0 as usize) as i32;
+            let th = ts.min(h - y0 as usize) as i32;
+            if tw < 4 || th < 4 {
+                out.push(global);
+                continue;
+            }
+            let mut best = (f32::MAX, ghx, ghy);
+            for oy in -2i32..=2 {
+                for ox in -2i32..=2 {
+                    let dx = ghx + ox;
+                    let dy = ghy + oy;
+                    // clamp region
+                    let rx0 = (x0 + 2).max(-dx + 2);
+                    let rx1 = (x0 + tw - 2).min(w as i32 - dx - 2);
+                    let ry0 = (y0 + 2).max(-dy + 2);
+                    let ry1 = (y0 + th - 2).min(h as i32 - dy - 2);
+                    if rx1 - rx0 < 4 || ry1 - ry0 < 4 {
+                        continue;
+                    }
+                    let sad = unsafe {
+                        vcam_robust_sad_rect_f32(
+                            a.as_ptr(), b.as_ptr(), w as i32, h as i32, w as i32, h as i32,
+                            dx, dy, rx0, ry0, rx1 - rx0, ry1 - ry0, 0.20,
+                        )
+                    } / ((rx1 - rx0) * (ry1 - ry0)) as f32;
+                    if sad < best.0 {
+                        best = (sad, dx, dy);
+                    }
+                }
+            }
+            let conf = if best.0.is_finite() { (1.0 - (best.0 / 0.5).min(1.0)).max(0.1) } else { 0.1 };
+            out.push(Shift { dx: best.1 as f32 * 2.0, dy: best.2 as f32 * 2.0, confidence: conf, rmse: best.0 });
+        }
+    }
+    out
+}
+
 /// Refine a full-resolution shift with robust Lucas-Kanade on green luma planes.
 pub fn refine_shift_lk(ref_g: &F16Plane, cur_g: &F16Plane, initial: Shift) -> Shift {
     let w = ref_g.w.min(cur_g.w);
@@ -370,6 +435,18 @@ mod tests {
         let s_false = sad_between(&a, &b, w, h, 0, 0);
         assert!(s_true < 0.02, "sad at true shift = {s_true}");
         assert!(s_false > s_true * 3.0);
+    }
+
+    #[test]
+    fn tile_shifts_have_expected_count() {
+        let hw = 128usize;
+        let hh = 96usize;
+        let (a, b) = synth_luma(hw, hh, (1.7, -1.2));
+        let pa = pyramid_from_l0(a, hw, hh);
+        let pb = pyramid_from_l0(b, hw, hh);
+        let shifts = estimate_shift_tiles(&pa, &pb, 32);
+        assert!(!shifts.is_empty());
+        assert!(shifts.iter().all(|s| s.dx.is_finite() && s.dy.is_finite()));
     }
 
     #[test]

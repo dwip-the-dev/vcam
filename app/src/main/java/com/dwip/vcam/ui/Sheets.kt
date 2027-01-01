@@ -2,6 +2,9 @@ package com.dwip.vcam.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +37,8 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -41,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -52,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -63,20 +70,28 @@ import com.dwip.vcam.VcamState
 import com.dwip.vcam.data.ImportOutcome
 import com.dwip.vcam.data.Preset
 import com.dwip.vcam.ui.components.SegmentedPill
+import com.dwip.vcam.ui.theme.VcamBlack
 import com.dwip.vcam.ui.theme.VcamLavender
 import com.dwip.vcam.ui.theme.VcamMuted
 import com.dwip.vcam.ui.theme.VcamSurfaceHigh
+import com.dwip.vcam.ui.theme.VcamSurfaceHigher
 
 @Composable
 private fun SheetHeader(title: String, subtitle: String? = null, onClose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+            Text(title, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
             if (subtitle != null) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = VcamMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        IconButton(onClick = onClose, modifier = Modifier.size(40.dp).clip(CircleShape).background(VcamSurfaceHigh)) {
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.size(40.dp).clip(CircleShape).background(VcamSurfaceHigh)
+        ) {
             Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
         }
     }
@@ -120,12 +135,19 @@ fun PresetSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Uni
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = Color.White
+        contentColor = Color.White,
+        dragHandle = { Surface(Modifier.padding(vertical = 8.dp).size(width = 44.dp, height = 4.dp), shape = RoundedCornerShape(50), color = VcamMuted.copy(alpha = 0.5f)) {} }
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             SheetHeader("XML Presets", "One fixed schema, shared by the engine, the camera and Preset Studio", onDismiss)
-            Spacer(Modifier.height(10.dp))
-            Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(8.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp)
+            ) {
                 state.presets.forEach { p ->
                     PresetRow(
                         preset = p,
@@ -138,12 +160,18 @@ fun PresetSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Uni
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Button(
                     onClick = onOpenStudio,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
                     Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -172,35 +200,53 @@ fun PresetSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Uni
 
 @Composable
 private fun PresetRow(preset: Preset, selected: Boolean, onClick: () -> Unit) {
-    Row(
+    Surface(
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent,
+        tonalElevation = if (selected) 2.dp else 0.dp
     ) {
-        Icon(
-            if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-            contentDescription = null,
-            tint = if (selected) VcamLavender else VcamMuted,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(preset.name, style = MaterialTheme.typography.titleMedium, color = Color.White)
-            val fmt = when (preset.outputFormat) {
-                "png16" -> "PNG16"
-                "dng" -> "DNG"
-                else -> "JPEG ${preset.jpegQuality}"
-            }
-            val lut = if (preset.lutFile != "none" && preset.lutStrength > 0f) " · LUT ${preset.lutFile}" else ""
-            Text(
-                "${preset.burstFrames}–${preset.maxDetailFrames} frames · sharpen ${"%.2f".format(preset.sharpen)} · $fmt$lut",
-                style = MaterialTheme.typography.bodySmall,
-                color = VcamMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (selected) VcamLavender else VcamMuted,
+                modifier = Modifier.size(22.dp)
             )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(preset.name, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                val fmt = when (preset.outputFormat) {
+                    "png16" -> "PNG16"
+                    "dng" -> "DNG"
+                    else -> "JPEG ${preset.jpegQuality}"
+                }
+                val lut = if (preset.lutFile != "none" && preset.lutStrength > 0f) " · LUT ${preset.lutFile}" else ""
+                Text(
+                    "${preset.burstFrames}–${preset.maxDetailFrames} frames · sharpen ${"%.2f".format(preset.sharpen)} · $fmt$lut",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VcamMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (selected) {
+                Surface(shape = RoundedCornerShape(50), color = VcamLavender.copy(alpha = 0.18f)) {
+                    Text(
+                        "ACTIVE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VcamLavender,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -220,14 +266,18 @@ fun QuickSettingsSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: ()
         contentColor = Color.White
     ) {
         Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SheetHeader("Quick settings", onClose = onDismiss)
             Spacer(Modifier.height(2.dp))
 
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Flash", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text("Flash", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
                 SegmentedPill(
                     options = FlashChoice.entries.map { it.label },
                     selectedIndex = state.flash.ordinal,
@@ -237,7 +287,7 @@ fun QuickSettingsSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: ()
                 )
             }
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Timer", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text("Timer", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
                 SegmentedPill(
                     options = listOf("Off", "3 sec", "10 sec"),
                     selectedIndex = when (state.timerSec) {
@@ -250,7 +300,7 @@ fun QuickSettingsSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: ()
                 )
             }
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Capture format", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text("Capture format", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
                 SegmentedPill(
                     options = listOf("JPEG 4:4:4", "PNG 16-bit", "DNG Master"),
                     selectedIndex = when (state.outputFormat) {
@@ -262,37 +312,56 @@ fun QuickSettingsSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: ()
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                ToggleRow("Horizon level", "Subtle roll indicator on the viewfinder", state.horizonOn) { state.horizonOn = it }
-                ToggleRow("Composition grid", "Rule-of-thirds lines", state.gridOn) { state.gridOn = it }
-                ToggleRow(
-                    "HDR exposure bracket (±2 EV)",
-                    "Adds under/over-exposed RAW frames to the burst (Max Detail recommended)",
-                    state.bracketHdr
-                ) { state.bracketHdr = it }
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = VcamSurfaceHigh.copy(alpha = 0.5f))
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    ToggleRow("Horizon level", "Subtle roll indicator on the viewfinder", state.horizonOn) { state.horizonOn = it }
+                    ToggleRow("Composition grid", "Rule-of-thirds lines", state.gridOn) { state.gridOn = it }
+                    ToggleRow(
+                        "HDR exposure bracket (±2 EV)",
+                        "Adds under/over-exposed RAW frames to the burst (Max Detail recommended)",
+                        state.bracketHdr
+                    ) { state.bracketHdr = it }
+                }
             }
-            Text(
-                buildString {
-                    append("Photo · ")
-                    if (state.isFront) append("front YUV single shot")
-                    else if (caps?.supportsRaw == true) append("${caps.rawWidth}×${caps.rawHeight} RAW10 burst (${state.plannedFrames()} frames)")
-                    else append("YUV fallback")
-                    append(" · ")
-                    append(
-                        when (state.outputFormat) {
-                            "png16" -> "16-bit PNG master"
-                            "dng" -> "Linear DNG master"
-                            else -> "JPEG ${state.activePreset.jpegQuality}% 4:4:4"
-                        }
-                    )
-                    val z = state.zoom
-                    if (z > 1.05f) append(" · ${"%.1f".format(z)}x super-res zoom")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = VcamMuted,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = VcamBlack.copy(alpha = 0.4f)
+            ) {
+                Text(
+                    buildString {
+                        append("Photo · ")
+                        if (state.isFront) append("front YUV single shot")
+                        else if (caps?.supportsRaw == true) append("${caps.rawWidth}×${caps.rawHeight} RAW10 burst (${state.plannedFrames()} frames)")
+                        else append("YUV fallback")
+                        append(" · ")
+                        append(
+                            when (state.outputFormat) {
+                                "png16" -> "16-bit PNG master"
+                                "dng" -> "Linear DNG master"
+                                else -> "JPEG ${state.activePreset.jpegQuality}% 4:4:4"
+                            }
+                        )
+                        val z = state.zoom
+                        if (z > 1.05f) append(" · ${"%.1f".format(z)}x super-res zoom")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VcamMuted,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilledTonalButton(onClick = onOpenStudio, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -310,9 +379,12 @@ fun QuickSettingsSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: ()
 
 @Composable
 private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = Color.White, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = VcamMuted)
         }
         Switch(checked = checked, onCheckedChange = onChange)
@@ -333,12 +405,18 @@ fun ModesSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Unit
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = Color.White
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             SheetHeader("Modes", "Zero bloat — only what improves image quality", onDismiss)
             DrawerRow(Icons.Rounded.Tune, "Preset Studio", "Edit color science with live native previews and export XML", onOpenStudio)
             DrawerRow(Icons.Rounded.Memory, "Engine Diagnostics", "Device probe, JNI info, last capture timings (align / merge / colour / encode)", onOpenDiagnostics)
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Capture format", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text("Capture format", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
                 SegmentedPill(
                     options = listOf("High-Quality JPEG", "16-bit PNG", "DNG Master"),
                     selectedIndex = when (state.outputFormat) {
@@ -359,7 +437,7 @@ fun ModesSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Unit
                 )
             }
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Sensor stream", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text("Sensor stream", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
                 Text(
                     when {
                         state.isFront -> "Front camera: safe YUV_420_888 single frame (no RAW, no burst)."
@@ -373,7 +451,10 @@ fun ModesSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Unit
                 Button(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
                 ) { Text("Done") }
             }
         }
@@ -382,33 +463,76 @@ fun ModesSheet(state: VcamState, onDismiss: () -> Unit, onOpenStudio: () -> Unit
 
 @Composable
 private fun DrawerRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = VcamSurfaceHigh.copy(alpha = 0.4f)
     ) {
-        Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = VcamMuted)
+            }
+            Icon(Icons.Rounded.ChevronRight, null, tint = VcamMuted)
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = VcamMuted)
-        }
-        Icon(Icons.Rounded.ChevronRight, null, tint = VcamMuted)
     }
 }
 
 @Composable
 fun PermissionScreen(onRequest: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Icon(Icons.Rounded.AutoAwesome, null, tint = VcamLavender, modifier = Modifier.size(46.dp))
-            Text("vcam needs the camera", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
-            Text(
-                "vcam processes RAW bursts on-device with its Rust + C engine. No photos leave your phone.",
-                style = MaterialTheme.typography.bodyMedium, color = VcamMuted
-            )
-            Button(onClick = onRequest) { Text("Grant camera permission") }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.radialGradient(listOf(Color(0xFF1A1030), VcamBlack))),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier
+                .padding(32.dp)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = VcamSurfaceHigh.copy(alpha = 0.6f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+        ) {
+            Column(
+                Modifier.padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(shape = CircleShape, color = VcamLavender.copy(alpha = 0.18f)) {
+                    Icon(Icons.Rounded.AutoAwesome, null, tint = VcamLavender, modifier = Modifier.padding(14.dp).size(40.dp))
+                }
+                Text("vcam needs the camera", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "vcam processes RAW bursts on-device with its Rust + C engine. No photos leave your phone.",
+                    style = MaterialTheme.typography.bodyMedium, color = VcamMuted
+                )
+                Button(
+                    onClick = onRequest,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Grant camera permission")
+                }
+            }
         }
     }
 }

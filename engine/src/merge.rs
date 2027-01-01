@@ -8,10 +8,10 @@
 //! strength + deghosting) and exposure-bracketed bursts (radiance-domain
 //! exposure fusion with mid-tone and clipping weights).
 
-use crate::align::{build_pyramid_from_raw, estimate_shift_coarse, green_plane_f16, refine_shift_lk, Pyramid, Shift};
+use crate::align::{build_pyramid_from_raw, estimate_shift_coarse, estimate_shift_tiles, green_plane_f16, refine_shift_lk, Pyramid, Shift};
 use crate::color::{grade_in_place, PlanarRgb};
 use crate::ffi::{
-    vcam_bilateral_h, vcam_bilateral_v, vcam_ccm_rgb_to_ycc, vcam_demosaic_accumulate_tile, vcam_ycc_to_rgb, F16Plane,
+    vcam_ccm_rgb_to_ycc, vcam_demosaic_accumulate_tile, vcam_ycc_to_rgb, F16Plane,
 };
 use crate::f16::f16_to_f32;
 use crate::imageio::{encode_jpeg_planes, encode_png16_planes};
@@ -24,7 +24,6 @@ use std::sync::Arc;
 const REF_EXPOSURE_NS: f32 = 10_000_000.0; // 10 ms
 const REF_ISO: f32 = 100.0;
 const FWC_ELECTRONS: f32 = 6000.0;
-const READ_NOISE_ELECTRONS: f32 = 3.0;
 const TILE: usize = 256;
 const WEIGHT_ONE: f32 = 256.0;
 
@@ -211,12 +210,14 @@ fn gain_abs(iso: f32, exposure_ns: f32) -> f32 {
 }
 
 /// Shot + read noise model: noise std in radiance units (anchor-exposure referred).
+/// Analytic alpha/sigma from ISO/gain: alpha = g/FWC, Var = alpha*u + (3*alpha)^2.
 #[inline]
 fn noise_model_std(luma: f32, gain: f32) -> f32 {
     let l = luma.max(0.0);
-    let shot = l * gain / FWC_ELECTRONS;
-    let read = READ_NOISE_ELECTRONS * gain / FWC_ELECTRONS;
-    (shot + read * read).sqrt()
+    let alpha = gain / FWC_ELECTRONS;
+    let shot_var = alpha * l;
+    let read_var = (3.0 * alpha) * (3.0 * alpha);
+    (shot_var + read_var).sqrt()
 }
 
 #[allow(dead_code)]
@@ -291,7 +292,7 @@ impl BurstSession {
         self.cfg.height
     }
 
-    fn accumulate_frame(&mut self, raw16: &[u16], meta: FrameMeta, rel_gain: f32, shift: (f32, f32)) -> f64 {
+    fn accumulate_frame(&mut self, raw16: &[u16], meta: FrameMeta, rel_gain: f32, shift: (f32, f32), tile_shifts: Option<Vec<Shift>>) -> f64 {
         let t0 = now_ms();
         let w = self.cfg.width;
         let h = self.cfg.height;
@@ -314,6 +315,7 @@ impl BurstSession {
         let acc_rgb = SendPtr(self.acc_rgb.as_mut_ptr());
         let acc_w = SendPtr(self.acc_w.as_mut_ptr());
         let acc_l2 = SendPtr(self.acc_l2.as_mut_ptr());
+        let tile_shifts = tile_shifts.unwrap_or_default();
         par_range(ntiles, 1, move |s, e| unsafe {
             let wb_arr = wb;
             for t in s..e {
@@ -321,6 +323,11 @@ impl BurstSession {
                 let ty = (t / tiles_x) * TILE;
                 let tw = TILE.min(out_w - tx);
                 let th = TILE.min(out_h - ty);
+                let (sx, sy) = if t < tile_shifts.len() {
+                    (tile_shifts[t].dx, tile_shifts[t].dy)
+                } else {
+                    (shift.0, shift.1)
+                };
                 vcam_demosaic_accumulate_tile(
                     raw_ptr.p(),
                     w as i32,
@@ -330,8 +337,8 @@ impl BurstSession {
                     inv_range,
                     wb_arr.as_ptr(),
                     rel_gain,
-                    shift.0,
-                    shift.1,
+                    sx,
+                    sy,
                     ref_ptr.p(),
                     out_w as i32,
                     out_h as i32,
@@ -402,7 +409,7 @@ impl BurstSession {
             self.hero_index = 0;
             self.anchor_pyramid = Some(pyr.clone());
             self.ref_green = Some(ref_green);
-            let merge_ms = self.accumulate_frame(raw16, meta, 1.0, (0.0, 0.0));
+            let merge_ms = self.accumulate_frame(raw16, meta, 1.0, (0.0, 0.0), None);
             self.accepted = 1;
             self.timings.align_ms += t_align;
             self.timings.merge_ms += merge_ms;
@@ -436,24 +443,21 @@ impl BurstSession {
         let align_ms = now_ms() - t0;
         self.timings.align_ms += align_ms;
 
-        let (status, shift, confidence, merge_ms) = if cur_green.is_none() {
-            self.rejected += 1;
-            self.timings.frames_rejected += 1;
-            (FrameStatus::RejectedBlurry, Shift::default(), 0.0, 0.0)
-        } else {
+        let (status, shift, confidence, merge_ms) = if let Some(cur_green) = cur_green.as_ref() {
             let anchor_pyr = self.anchor_pyramid.as_ref().unwrap();
             let coarse = estimate_shift_coarse(anchor_pyr, &pyr);
             let refined = if coarse.confidence <= 0.06 && self.accepted >= 2 {
                 coarse
             } else {
-                refine_shift_lk(self.ref_green.as_ref().unwrap(), cur_green.as_ref().unwrap(), coarse)
+                refine_shift_lk(self.ref_green.as_ref().unwrap(), cur_green, coarse)
             };
             if refined.confidence <= 0.05 && coarse.confidence <= 0.06 && self.accepted >= 2 {
                 self.rejected += 1;
                 self.timings.frames_rejected += 1;
                 (FrameStatus::RejectedUnaligned, Shift::default(), refined.confidence, 0.0)
             } else {
-                let ms = self.accumulate_frame(raw16, meta, rel_gain, (refined.dx, refined.dy));
+                let tile_shifts = estimate_shift_tiles(anchor_pyr, &pyr, TILE);
+                let ms = self.accumulate_frame(raw16, meta, rel_gain, (refined.dx, refined.dy), Some(tile_shifts));
                 self.timings.merge_ms += ms;
                 self.accepted += 1;
                 if sharpness > self.hero_sharpness * 1.15 {
@@ -465,6 +469,10 @@ impl BurstSession {
                 }
                 (FrameStatus::Accumulated, refined, refined.confidence, ms)
             }
+        } else {
+            self.rejected += 1;
+            self.timings.frames_rejected += 1;
+            (FrameStatus::RejectedBlurry, Shift::default(), 0.0, 0.0)
         };
         Ok(FrameReport {
             status,
@@ -537,8 +545,9 @@ impl BurstSession {
                         let l2 = f16_to_f32(*acc_l2.p().add(si)) * inv;
                         let var_sample = (l2 - l * l).max(0.0);
                         let var_mean = var_sample / wraw.max(0.5);
-                        let model = noise_model_std(l, gain);
-                        *ps.p().add(di) = (var_mean + model * model).sqrt().max(1e-4);
+                        let alpha = gain / FWC_ELECTRONS;
+                        let model_var = alpha * l + (3.0 * alpha) * (3.0 * alpha);
+                        *ps.p().add(di) = (var_mean + model_var).sqrt().max(1e-4);
                     }
                 }
             });
@@ -575,26 +584,24 @@ impl BurstSession {
         let iso = self.anchor_iso;
         let iso_f = ((iso - denoise.iso_ramp_start) / (denoise.iso_ramp_end - denoise.iso_ramp_start).max(1.0)).clamp(0.0, 1.0);
         let iso_f = iso_f * iso_f * (3.0 - 2.0 * iso_f);
-        let luma_radius = (1.0 + 2.0 * denoise.luma * (0.30 + 0.70 * iso_f)).round().clamp(1.0, 3.0) as i32;
-        let luma_range_k = 1.5 + 1.3 * denoise.luma * (0.55 + 0.45 * iso_f);
+        // Frame-count-aware: fewer frames -> stronger spatial denoise.
+        let frame_boost = if self.accepted < 4 { 1.25 } else { 1.0 };
+        let luma_strength = (denoise.luma * frame_boost).clamp(0.0, 1.0);
+        let luma_radius = (1.0 + 2.0 * luma_strength * (0.30 + 0.70 * iso_f)).round().clamp(1.0, 3.0) as i32;
+        let luma_range_k = 1.5 + 1.3 * luma_strength * (0.55 + 0.45 * iso_f);
         let chroma_radius = (2.0 + 2.0 * denoise.chroma).round().clamp(1.0, 4.0) as i32;
         let chroma_range_k = 1.8 + 1.8 * denoise.chroma;
-        let mut tmp = vec![0.0f32; cn];
         unsafe {
             let (r, g, b) = (rgb.r.as_mut_ptr(), rgb.g.as_mut_ptr(), rgb.b.as_mut_ptr());
-            let t = tmp.as_mut_ptr();
-            // luma (plane R) self-guided
-            vcam_bilateral_h(r, r, sigma_map.as_ptr(), t, crop_w as i32, crop_h as i32, luma_radius, luma_range_k);
-            vcam_bilateral_v(t, r, sigma_map.as_ptr(), r, crop_w as i32, crop_h as i32, luma_radius, luma_range_k);
+            let sm = sigma_map.as_ptr();
+            // luma (plane R) guided by itself (edge-preserving, no gradient reversal)
+            crate::ffi::vcam_guided_filter(r, r, sm, r, crop_w as i32, crop_h as i32, luma_radius, luma_range_k);
             // chroma planes guided by denoised luma
-            vcam_bilateral_h(g, r, sigma_map.as_ptr(), t, crop_w as i32, crop_h as i32, chroma_radius, chroma_range_k);
-            vcam_bilateral_v(t, r, sigma_map.as_ptr(), g, crop_w as i32, crop_h as i32, chroma_radius, chroma_range_k);
-            vcam_bilateral_h(b, r, sigma_map.as_ptr(), t, crop_w as i32, crop_h as i32, chroma_radius, chroma_range_k);
-            vcam_bilateral_v(t, r, sigma_map.as_ptr(), b, crop_w as i32, crop_h as i32, chroma_radius, chroma_range_k);
+            crate::ffi::vcam_guided_filter(g, r, sm, g, crop_w as i32, crop_h as i32, chroma_radius, chroma_range_k);
+            crate::ffi::vcam_guided_filter(b, r, sm, b, crop_w as i32, crop_h as i32, chroma_radius, chroma_range_k);
             // back to RGB in place
             vcam_ycc_to_rgb(r, g, b, r, g, b, cn);
         }
-        drop(tmp);
         drop(sigma_map);
         let t2 = now_ms();
         self.timings.denoise_ms = t2 - t1;
@@ -617,7 +624,17 @@ impl BurstSession {
         timings.frames_rejected = self.rejected;
         let t3 = now_ms();
         if fmt != "dng" {
-            grade_in_place(&mut rgb, &self.cfg.preset, self.cfg.lut_dir.as_deref(), Some(&mut timings));
+            // Frame-count-aware detail fallback (super-res): fewer frames -> less sharpening.
+            let mut preset = self.cfg.preset.clone();
+            let detail_factor = match self.accepted {
+                0 | 1 => 0.5,
+                2 => 0.7,
+                3 => 0.85,
+                _ => 1.0,
+            };
+            preset.detail.sharpen = (preset.detail.sharpen * detail_factor).clamp(0.0, 1.0);
+            preset.detail.clarity = (preset.detail.clarity * detail_factor).clamp(0.0, 1.0);
+            grade_in_place(&mut rgb, &preset, self.cfg.lut_dir.as_deref(), Some(&mut timings));
         }
         let t4 = now_ms();
         if fmt != "dng" {
@@ -722,7 +739,7 @@ mod tests {
                 let sx = x as f32 - shift.0;
                 let sy = y as f32 - shift.1;
                 let rgb = scene_rgb(sx.max(0.0), sy.max(0.0));
-                let exp_scale = (exposure_ns as f32 / 10_000_000.0) * (iso / 100.0);
+                let exp_scale = (exposure_ns / 10_000_000.0) * (iso / 100.0);
                 let signal = rgb[c] / 0.9 * exp_scale;
                 rng ^= rng << 13;
                 rng ^= rng >> 17;

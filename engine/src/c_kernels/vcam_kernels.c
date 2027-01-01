@@ -313,6 +313,71 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
             rgb[idx * 3 + 2] = B;
         }
     }
+
+    /* False-color chroma-spike clamp: clamp isolated chroma (R-G, B-G)
+     * spikes against a 3-tap horizontal median. */
+    {
+        size_t n = (size_t)dw * dh;
+        float *cr = (float *)malloc(n * sizeof(float));
+        float *cb = (float *)malloc(n * sizeof(float));
+        if (cr && cb) {
+            for (size_t i = 0; i < n; i++) {
+                cr[i] = rgb[i * 3 + 0] - rgb[i * 3 + 1];
+                cb[i] = rgb[i * 3 + 2] - rgb[i * 3 + 1];
+            }
+            /* estimate sigma for each chroma plane */
+            float mean_cr = 0, mean_cb = 0;
+            for (size_t i = 0; i < n; i++) { mean_cr += cr[i]; mean_cb += cb[i]; }
+            mean_cr /= (float)n; mean_cb /= (float)n;
+            float var_cr = 0, var_cb = 0;
+            for (size_t i = 0; i < n; i++) {
+                float dcr = cr[i] - mean_cr;
+                float dcb = cb[i] - mean_cb;
+                var_cr += dcr * dcr;
+                var_cb += dcb * dcb;
+            }
+            float sig_cr = sqrtf(var_cr / (float)n + 1e-8f);
+            float sig_cb = sqrtf(var_cb / (float)n + 1e-8f);
+            if (sig_cr < 1e-4f) sig_cr = 1e-4f;
+            if (sig_cb < 1e-4f) sig_cb = 1e-4f;
+            float thr_cr = 2.5f * sig_cr;
+            float thr_cb = 2.5f * sig_cb;
+            for (int j = 0; j < dh; j++) {
+                for (int i = 0; i < dw; i++) {
+                    size_t idx = (size_t)j * dw + i;
+                    int im1 = i > 0 ? i - 1 : 0;
+                    int ip1 = i < dw - 1 ? i + 1 : dw - 1;
+                    size_t a = (size_t)j * dw + im1;
+                    size_t c = (size_t)j * dw + ip1;
+                    /* median3 for cr */
+                    float v0 = cr[a], v1 = cr[idx], v2 = cr[c];
+                    float med_cr = v0;
+                    if ((v1 > v0) ^ (v1 > v2)) med_cr = v1;
+                    else if ((v2 > v0) ^ (v2 > v1)) med_cr = v2;
+                    if (fabsf(cr[idx] - med_cr) > thr_cr) {
+                        float sgn = cr[idx] >= med_cr ? 1.0f : -1.0f;
+                        cr[idx] = med_cr + sgn * thr_cr;
+                    }
+                    /* median3 for cb */
+                    v0 = cb[a]; v1 = cb[idx]; v2 = cb[c];
+                    float med_cb = v0;
+                    if ((v1 > v0) ^ (v1 > v2)) med_cb = v1;
+                    else if ((v2 > v0) ^ (v2 > v1)) med_cb = v2;
+                    if (fabsf(cb[idx] - med_cb) > thr_cb) {
+                        float sgn = cb[idx] >= med_cb ? 1.0f : -1.0f;
+                        cb[idx] = med_cb + sgn * thr_cb;
+                    }
+                }
+            }
+            for (size_t i = 0; i < n; i++) {
+                rgb[i * 3 + 0] = rgb[i * 3 + 1] + cr[i];
+                rgb[i * 3 + 2] = rgb[i * 3 + 1] + cb[i];
+                if (rgb[i * 3 + 0] < 0.0f) rgb[i * 3 + 0] = 0.0f;
+                if (rgb[i * 3 + 2] < 0.0f) rgb[i * 3 + 2] = 0.0f;
+            }
+        }
+        free(cr); free(cb);
+    }
 }
 
 void vcam_demosaic_accumulate_tile(
@@ -652,4 +717,67 @@ void vcam_box_blur_v(const float *src, float *dst, int w, int h, int radius) {
         for (int x = 0; x < w; x++) colsum[x] += ri[x] - ro[x];
     }
     free(colsum);
+}
+
+/* Edge-preserving guided filter. */
+void vcam_guided_filter(const float *src, const float *guide, const float *sigma_map,
+                        float *dst, int w, int h, int radius, float range_k) {
+    if (w <= 0 || h <= 0) return;
+    if (radius < 1) radius = 1;
+    size_t n = (size_t)w * (size_t)h;
+    /* copy guide so src/dst aliasing is safe */
+    float *I = (float *)malloc(n * sizeof(float));
+    float *p = (float *)malloc(n * sizeof(float));
+    float *mean_I = (float *)malloc(n * sizeof(float));
+    float *mean_p = (float *)malloc(n * sizeof(float));
+    float *mean_Ip = (float *)malloc(n * sizeof(float));
+    float *mean_II = (float *)malloc(n * sizeof(float));
+    float *a = (float *)malloc(n * sizeof(float));
+    float *b = (float *)malloc(n * sizeof(float));
+    float *tmp = (float *)malloc(n * sizeof(float));
+    if (!I || !p || !mean_I || !mean_p || !mean_Ip || !mean_II || !a || !b || !tmp) {
+        free(I); free(p); free(mean_I); free(mean_p); free(mean_Ip); free(mean_II); free(a); free(b); free(tmp);
+        if (src != dst) memcpy(dst, src, sizeof(float) * n);
+        return;
+    }
+    for (size_t i = 0; i < n; i++) { I[i] = guide[i]; p[i] = src[i]; }
+
+    /* box blur guide -> mean_I */
+    vcam_box_blur_h(I, mean_I, w, h, radius);
+    vcam_box_blur_v(mean_I, mean_I, w, h, radius);
+    /* box blur src -> mean_p */
+    vcam_box_blur_h(p, mean_p, w, h, radius);
+    vcam_box_blur_v(mean_p, mean_p, w, h, radius);
+    /* guide*src -> tmp -> mean_Ip */
+    for (size_t i = 0; i < n; i++) tmp[i] = I[i] * p[i];
+    vcam_box_blur_h(tmp, mean_Ip, w, h, radius);
+    vcam_box_blur_v(mean_Ip, mean_Ip, w, h, radius);
+    /* guide*guide -> tmp -> mean_II */
+    for (size_t i = 0; i < n; i++) tmp[i] = I[i] * I[i];
+    vcam_box_blur_h(tmp, mean_II, w, h, radius);
+    vcam_box_blur_v(mean_II, mean_II, w, h, radius);
+
+    for (size_t i = 0; i < n; i++) {
+        float varI = mean_II[i] - mean_I[i] * mean_I[i];
+        if (varI < 0.0f) varI = 0.0f;
+        float sig = sigma_map ? sigma_map[i] : 1.0f;
+        if (sig < 1e-4f) sig = 1e-4f;
+        float eps = range_k * range_k * sig * sig;
+        float cov = mean_Ip[i] - mean_I[i] * mean_p[i];
+        a[i] = cov / (varI + eps);
+        b[i] = mean_p[i] - a[i] * mean_I[i];
+    }
+    /* blur a,b */
+    /* a -> tmp (mean_a) */
+    vcam_box_blur_h(a, tmp, w, h, radius);
+    vcam_box_blur_v(tmp, tmp, w, h, radius);
+    /* b -> mean_p (reuse) */
+    vcam_box_blur_h(b, mean_p, w, h, radius);
+    vcam_box_blur_v(mean_p, mean_p, w, h, radius);
+
+    for (size_t i = 0; i < n; i++) {
+        dst[i] = tmp[i] * I[i] + mean_p[i];
+    }
+
+    free(I); free(p); free(mean_I); free(mean_p); free(mean_Ip); free(mean_II); free(a); free(b); free(tmp);
 }

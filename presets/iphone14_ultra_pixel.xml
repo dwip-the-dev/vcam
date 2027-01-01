@@ -1,23 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Tuned for iPhone 18-era color science (warm skin, teal-blue skies, yellow-green foliage, filmic roll-off) -->
+<!-- Tuned for iPhone 14/15/16 Natural color science (research-corrected) -->
 <vcam_preset version="1" id="iphone14_ultra_pixel" name="iPhone 14 Ultra Pixel">
   <capture mode="day" burst_frames="15" max_detail_frames="24" zsl="true" awb="true" jw="true" exposure_bias_ev="0.0" raw="auto" front="natural"/>
   <denoise luma="0.33" chroma="0.57" iso_ramp_start="1600.0" iso_ramp_end="9600.0" temporal="0.68" deghost="1.1"/>
-  <tone exposure_ev="0.1" contrast="0.22" highlights="-0.24" shadows="0.18" blacks="-0.05" whites="0.08" shoulder="0.85"/>
-  <white_balance temperature="0.08" tint="-0.01"/>
-  <color vibrance="0.16" saturation="0.03">
-    <ccm r00="1.07" r01="-0.04" r02="-0.02" r10="-0.025" r11="1.095" r12="-0.02" r20="-0.012" r21="-0.04" r22="1.07"/>
-    <hsl red_hue="0.0" red_sat="0.08" red_lum="0.02" orange_hue="-0.01" orange_sat="0.14" orange_lum="0.07" yellow_hue="-0.02" yellow_sat="0.07" yellow_lum="0.03" green_hue="0.06" green_sat="0.12" green_lum="0.03" aqua_hue="0.05" aqua_sat="0.12" aqua_lum="0.02" blue_hue="-0.2" blue_sat="0.14" blue_lum="-0.03" purple_hue="0.0" purple_sat="0.04" purple_lum="0.0" magenta_hue="0.0" magenta_sat="0.02" magenta_lum="0.0"/>
+  <tone exposure_ev="0.08" contrast="0.15" highlights="-0.16" shadows="0.10" blacks="-0.02" whites="0.12" shoulder="0.86"/>
+  <white_balance temperature="0.09" tint="-0.005"/>
+  <color vibrance="0.14" saturation="0.02">
+    <ccm r00="1.063" r01="-0.057" r02="-0.006" r10="-0.017" r11="1.023" r12="-0.006" r20="-0.017" r21="-0.057" r22="1.074"/>
+    <hsl red_hue="0.03" red_sat="-0.05" red_lum="0.02" orange_hue="0.05" orange_sat="-0.08" orange_lum="0.22" yellow_hue="-0.08" yellow_sat="-0.04" yellow_lum="0.03" green_hue="-0.14" green_sat="-0.10" green_lum="0.02" aqua_hue="-0.05" aqua_sat="0.02" aqua_lum="0.01" blue_hue="-0.18" blue_sat="-0.08" blue_lum="0.02" purple_hue="0.0" purple_sat="-0.02" purple_lum="0.0" magenta_hue="0.0" magenta_sat="-0.04" magenta_lum="0.0"/>
   </color>
   <tone_curve>
     <point x="0.0" y="0.0"/>
-    <point x="0.2" y="0.18"/>
-    <point x="0.5" y="0.525"/>
-    <point x="0.8" y="0.85"/>
+    <point x="0.1" y="0.115"/>
+    <point x="0.25" y="0.27"/>
+    <point x="0.5" y="0.52"/>
+    <point x="0.7" y="0.715"/>
+    <point x="0.85" y="0.87"/>
     <point x="1.0" y="1.0"/>
   </tone_curve>
-  <effects halation="0.1" halation_threshold="0.84" halation_radius="18.0"/>
-  <detail sharpen="0.58" radius="1.1" clarity="0.2"/>
-  <lut file="iphone_magic.cube" strength="0.4"/>
+  <effects halation="0.08" halation_threshold="0.82" halation_radius="22.0" vignette="0.15"/>
+  <detail sharpen="0.45" radius="1.0" clarity="0.12"/>
+  <lut file="iphone_magic.cube" strength="0.30"/>
   <output format="jpeg" jpeg_quality="100" chroma_444="true"/>
 </vcam_preset>

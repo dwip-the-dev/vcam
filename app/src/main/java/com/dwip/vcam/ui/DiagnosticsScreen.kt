@@ -10,16 +10,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,14 +40,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dwip.vcam.VcamState
 import com.dwip.vcam.engine.NativeEngine
+import com.dwip.vcam.ui.theme.VcamBlack
+import com.dwip.vcam.ui.theme.VcamGood
 import com.dwip.vcam.ui.theme.VcamLavender
 import com.dwip.vcam.ui.theme.VcamMuted
 import com.dwip.vcam.ui.theme.VcamSurfaceHigh
+import com.dwip.vcam.ui.theme.VcamWarn
 import org.json.JSONObject
 
 private fun pretty(json: String): String = runCatching { JSONObject(json).toString(2) }.getOrDefault(json)
@@ -49,23 +66,49 @@ fun DiagnosticsScreen(state: VcamState, onBack: () -> Unit) {
     val stats = remember(refreshTick, state.lastEngineStats) { pretty(state.lastEngineStats) }
     val preset = state.activePreset
 
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White) }
-            Text("Engine Diagnostics", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.weight(1f))
-            IconButton(onClick = { refreshTick++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White) }
-        }
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(VcamBlack, Color(0xFF05050A))))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            DiagCard("Active preset") {
-                Text("${preset.name} (${preset.id})", color = VcamLavender, style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Engine Diagnostics", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text(
+                    "Device probe · JNI info · last capture timings",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VcamMuted
+                )
+            }
+            IconButton(onClick = { refreshTick++ }) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
+            }
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            DiagCard("Active preset", Icons.Rounded.Tune, VcamLavender) {
+                Text("${preset.name} (${preset.id})", color = VcamLavender, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Mono("burst ${preset.burstFrames} / max-detail ${preset.maxDetailFrames} · JPEG ${preset.jpegQuality} · 4:4:4\n" +
                     "LUT ${preset.lutFile} @ ${preset.lutStrength} · clarity ${preset.clarity} · sharpen ${preset.sharpen}\n" +
                     "format override: ${state.outputFormat} · tier: ${state.tier.label} · zoom: ${"%.2f".format(state.zoom)}x (super-res)")
             }
-            DiagCard("Active camera") {
+            DiagCard("Active camera", Icons.Rounded.PhotoCamera, VcamGood) {
                 if (caps == null) {
                     Text("No camera characteristics yet", color = VcamMuted, style = MaterialTheme.typography.bodyMedium)
                 } else {
@@ -84,7 +127,7 @@ fun DiagnosticsScreen(state: VcamState, onBack: () -> Unit) {
                     )
                 }
             }
-            DiagCard("Last capture") {
+            DiagCard("Last capture", Icons.Rounded.Storage, VcamWarn) {
                 if (stats.trim() == "{}") {
                     Text("No capture finished yet this session", color = VcamMuted, style = MaterialTheme.typography.bodyMedium)
                 } else {
@@ -96,45 +139,69 @@ fun DiagnosticsScreen(state: VcamState, onBack: () -> Unit) {
                     Mono("saved: ${lo.displayName} · ${lo.format} · wall ${lo.totalMs} ms")
                 }
             }
-            DiagCard("Preview calibration") {
+            DiagCard("Preview calibration", Icons.Rounded.Tune, VcamLavender) {
                 Mono(state.previewInfo() + "\nviewfinder transform=${state.previewTransformMode}")
+                Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("0°", "+90°", "-90°", "180°").forEachIndexed { idx, label ->
-                        androidx.compose.material3.FilterChip(
+                        FilterChip(
                             selected = state.previewTransformMode == idx,
                             onClick = { state.previewTransformMode = idx },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         )
                     }
                 }
-                Text("Tap a rotation, then press Back to inspect the live viewfinder.", style = MaterialTheme.typography.bodySmall, color = VcamMuted)
+                Text("Tap a rotation, then press Back to inspect the live viewfinder.", style = MaterialTheme.typography.bodySmall, color = VcamMuted, modifier = Modifier.padding(top = 4.dp))
             }
-            DiagCard("Native engine (JNI)") {
+            DiagCard("Native engine (JNI)", Icons.Rounded.Memory, VcamLavender) {
                 Mono(info)
             }
-            DiagCard("Notes") {
+            DiagCard("Notes", Icons.Rounded.Notes, VcamMuted) {
                 Mono(
                     "Rear path: RAW10 4096x3072 burst → f16 streaming merge (≤30 frames) → denoise → colour → encoder.\n" +
                         "Front path: single YUV_420_888 frame, no RAW/burst, natural XML, automatic fallback to rear on any error.\n" +
                         "50MP remosaic is a vivo-private sensor mode; third-party Camera2 sees max 4096x3072. Super-res zoom reconstructs a full-resolution grid from sub-pixel aligned frames."
                 )
             }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
-private fun DiagCard(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(VcamSurfaceHigh).padding(14.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = Color.White)
-        Spacer(Modifier.padding(top = 4.dp))
-        content()
+private fun DiagCard(title: String, icon: ImageVector, accent: Color, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = VcamSurfaceHigh.copy(alpha = 0.6f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(shape = RoundedCornerShape(10.dp), color = accent.copy(alpha = 0.18f)) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.padding(6.dp).size(18.dp))
+                }
+                Text(title, style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
     }
 }
 
 @Composable
 private fun Mono(text: String) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = Color.Black.copy(alpha = 0.35f)
+    ) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(10.dp)) {
+            Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+        }
     }
 }

@@ -217,16 +217,18 @@ class Camera2Controller(
     }
 
     fun switchFacing() {
-        if (capturing) {
+        if (capturing || isRecording || pendingVideoStart) {
             main.post { listener.onNotice("Hold on — capture in progress") }
             return
         }
         handler.post {
+            Log.i(TAG, "switchFacing: ${facing} -> ${if (facing == CameraCharacteristics.LENS_FACING_BACK) "FRONT" else "REAR"}")
             val next = if (facing == CameraCharacteristics.LENS_FACING_BACK) {
                 CameraCharacteristics.LENS_FACING_FRONT
             } else {
                 CameraCharacteristics.LENS_FACING_BACK
             }
+            // Clean teardown + recreation via openInternal (increments gen, closes old session/reader).
             openInternal(next)
         }
     }
@@ -274,10 +276,11 @@ class Camera2Controller(
     private fun probeCamera(id: String, chars: CameraCharacteristics): DeviceCaps {
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
-        val rawSizes: Array<Size> = runCatching { map?.getOutputSizes(ImageFormat.RAW_SENSOR) ?: emptyArray() }.getOrDefault(emptyArray())
+        val isFront = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
+        // Front camera: never expose RAW; only probe YUV_420_888.
+        val rawSizes: Array<Size> = if (isFront) emptyArray() else runCatching { map?.getOutputSizes(ImageFormat.RAW_SENSOR) ?: emptyArray() }.getOrDefault(emptyArray())
         val yuvSizes: Array<Size> = runCatching { map?.getOutputSizes(ImageFormat.YUV_420_888) ?: emptyArray() }.getOrDefault(emptyArray())
         val active = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: Rect(0, 0, 0, 0)
-        val isFront = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
         val rawMax = rawSizes.maxByOrNull { it.width.toLong() * it.height }
         val supportsRaw = !isFront && caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) && rawMax != null
         val yuvMax = yuvSizes.filter { it.width.toLong() * it.height <= 9_000_000L }.maxByOrNull { it.width.toLong() * it.height }
@@ -359,6 +362,10 @@ class Camera2Controller(
             handleCameraUnavailable(targetFacing, "probe failed")
             return
         }
+        if (caps.isFront && (caps.yuvWidth <= 0 || caps.yuvHeight <= 0)) {
+            handleCameraUnavailable(targetFacing, "front camera has no YUV_420_888 output")
+            return
+        }
         characteristics = chars
         currentCaps = caps
         main.post { listener.onCapsChanged(caps) }
@@ -372,9 +379,13 @@ class Camera2Controller(
     }
 
     private fun handleCameraUnavailable(targetFacing: Int, reason: String) {
+        Log.w(TAG, "handleCameraUnavailable facing=$targetFacing reason=$reason")
         if (targetFacing == CameraCharacteristics.LENS_FACING_FRONT) {
             main.post { listener.onFrontFallback("Front camera unavailable — using rear camera") }
-            openInternal(CameraCharacteristics.LENS_FACING_BACK)
+            // Avoid re-entering if we are already on rear.
+            if (facing != CameraCharacteristics.LENS_FACING_BACK) {
+                openInternal(CameraCharacteristics.LENS_FACING_BACK)
+            }
         } else {
             main.post {
                 listener.onNotice("Rear camera unavailable ($reason)")
@@ -390,13 +401,21 @@ class Camera2Controller(
                 return
             }
             device = camera
-            createSession(camera, gen)
+            try {
+                createSession(camera, gen)
+            } catch (t: Throwable) {
+                Log.w(TAG, "createSession threw on open: ${t.message}")
+                runCatching { camera.close() }
+                device = null
+                handler.post { handleDeviceLoss(gen, "Camera session failed: ${t.message}") }
+            }
         }
 
         override fun onDisconnected(camera: CameraDevice) {
             runCatching { camera.close() }
             if (gen != deviceGen) return
             device = null
+            Log.w(TAG, "VCAM_FRAME camera disconnected gen=$gen")
             handler.post { handleDeviceLoss(gen, "Camera disconnected") }
         }
 
@@ -404,6 +423,7 @@ class Camera2Controller(
             runCatching { camera.close() }
             if (gen != deviceGen) return
             device = null
+            Log.w(TAG, "VCAM_FRAME camera onError=$error gen=$gen")
             handler.post { handleDeviceLoss(gen, "Camera device error $error") }
         }
     }
@@ -411,13 +431,9 @@ class Camera2Controller(
     private fun handleDeviceLoss(gen: Int, message: String) {
         if (gen != deviceGen) return
         val wasFront = facing == CameraCharacteristics.LENS_FACING_FRONT
+        Log.w(TAG, "handleDeviceLoss: $message wasFront=$wasFront")
         closeInternal(notify = true)
-        if (capturing) {
-            // The worker thread will time out and report the failure / fallback.
-            main.post { listener.onNotice(message) }
-        } else {
-            main.post { listener.onNotice(message) }
-        }
+        main.post { listener.onNotice(message) }
         if (wasFront) {
             main.post { listener.onFrontFallback("Front camera error — using rear camera") }
             openInternal(CameraCharacteristics.LENS_FACING_BACK)
@@ -435,6 +451,8 @@ class Camera2Controller(
         runCatching { oldDevice?.close() }
         val reader = captureReader
         captureReader = null
+        captureReaderIsRaw = false
+        captureReaderFormat = 0
         drainQueues()
         runCatching { reader?.close() }
         resultsByTs.clear()
@@ -483,7 +501,11 @@ class Camera2Controller(
             return
         }
         try {
+            // Front camera is strictly YUV_420_888 single-frame: never RAW, never bursts.
             val rawMode = !caps.isFront && caps.supportsRaw && useRawForRear
+            if (caps.isFront) {
+                Log.i(TAG, "VCAM_FRAME front path: forcing YUV_420_888 single-frame (no RAW)")
+            }
             val reader: ImageReader
             if (rawMode) {
                 reader = ImageReader.newInstance(caps.rawWidth, caps.rawHeight, ImageFormat.RAW_SENSOR, BATCH + 2)
@@ -538,6 +560,7 @@ class Camera2Controller(
 
     private fun configureFailed(gen: Int, wasRaw: Boolean) {
         if (gen != deviceGen) return
+        Log.w(TAG, "configureFailed gen=$gen wasRaw=$wasRaw facing=$facing")
         closeInternal(notify = true)
         when {
             facing == CameraCharacteristics.LENS_FACING_FRONT -> {
@@ -745,7 +768,19 @@ class Camera2Controller(
                 return@post
             }
             val isFront = facing == CameraCharacteristics.LENS_FACING_FRONT
+            // Never allow a RAW reader on the front path: reopen as YUV if stale.
+            if (isFront && captureReaderIsRaw) {
+                Log.w(TAG, "front reader is RAW (stale) — reopening as YUV")
+                main.post { listener.onNotice("Front camera stream reset") }
+                openInternal(CameraCharacteristics.LENS_FACING_FRONT)
+                failCapture("Camera not ready")
+                return@post
+            }
+            // Front camera is strictly single-frame YUV_420_888: never RAW, never bursts.
             val useYuv = isFront || captureReaderFormat != ImageFormat.RAW_SENSOR || !useRawForRear
+            if (isFront) {
+                Log.i(TAG, "VCAM_FRAME front capture: single YUV_420_888 frame")
+            }
             val job = CaptureJob(
                 plan = plan.copy(frames = plan.frames.coerceIn(1, 30), zoom = plan.zoom.coerceIn(1f, 4f)),
                 presetXml = if (isFront) naturalPresetXml else presetXml,
@@ -778,6 +813,7 @@ class Camera2Controller(
     // ------------------------------------------------------------------
 
     private fun runRawCapture(job: CaptureJob) {
+        val t0 = SystemClock.uptimeMillis()
         val caps = currentCaps
         if (caps == null) {
             failCapture("Camera not ready")
@@ -845,6 +881,8 @@ class Camera2Controller(
             main.post { listener.onCaptureProgress(0.82f, "Fusing burst • colour science") }
             handleOwned = false // finish() consumes the handle even on error
             val outBytes = NativeEngine.nativeBurstFinish(handle, job.plan.format, job.quality, displayRotationTurns())
+            val total = SystemClock.uptimeMillis() - t0
+            Log.i(TAG, "VCAM_TIMING stage=raw total_ms=$total accepted=$acceptedCount")
             completeCapture(outBytes, job.plan.format)
         } catch (t: Throwable) {
             Log.w(TAG, "RAW capture failed: ${t.message}")
@@ -976,6 +1014,7 @@ class Camera2Controller(
     // ------------------------------------------------------------------
 
     private fun runYuvCapture(job: CaptureJob) {
+        val t0 = SystemClock.uptimeMillis()
         try {
             drainQueues()
             resultsByTs.clear()
@@ -1007,6 +1046,7 @@ class Camera2Controller(
             if (!ok.get()) throw IOException("YUV capture submit failed")
             val img = yuvQueue.poll(8, TimeUnit.SECONDS) ?: throw IOException("YUV frame timeout")
             try {
+                if (img.format != ImageFormat.YUV_420_888) throw IOException("unexpected format ${img.format}, expected YUV_420_888")
                 val res = awaitResult(img.timestamp, 1500)
                 if (res == null) {
                     // metadata is optional for the safe path
@@ -1022,6 +1062,9 @@ class Camera2Controller(
                 val v = densePlane(planes[2], uw, uh, 2, 2)
                 main.post { listener.onCaptureProgress(0.55f, "Processing YUV frame") }
                 val outBytes = NativeEngine.nativeProcessFrontYuv(y, u, v, w, h, w, job.presetXml, lutDirProvider(), job.quality, displayRotationTurns())
+                val total = SystemClock.uptimeMillis() - t0
+                Log.i(TAG, "VCAM_FRAME status=FrontYuv w=$w h=$h")
+                Log.i(TAG, "VCAM_TIMING stage=front total_ms=$total")
                 completeCapture(outBytes, "jpeg")
             } finally {
                 runCatching { img.close() }
@@ -1231,6 +1274,7 @@ class Camera2Controller(
             main.post { listener.onCaptureProgress(0.92f, "Saving") }
             val saved = MediaStoreSaver.save(context, bytes, format)
             val total = SystemClock.uptimeMillis() - captureStartMs
+            Log.i(TAG, "VCAM_RESULT format=$format bytes=${bytes.size} totalMs=$total")
             capturing = false
             pendingCaptureJob = null
             main.post {

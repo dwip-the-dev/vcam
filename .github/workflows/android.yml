@@ -10,9 +10,12 @@ concurrency:
   group: vcam-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   engine:
-    name: Engine tests, CLI presets & benchmark (x86_64)
+    name: Engine tests, clippy, CLI presets & benchmark (x86_64)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,18 +24,28 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine -> target
+          cache-on-failure: true
 
       - name: cargo test (release)
         run: cargo test --release
 
-      - name: Build CLI + validate every bundled preset
+      - name: cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Build CLI
+        run: cargo build --release --bin vcam_cli
+
+      - name: Validate every bundled preset
         run: |
-          cargo build --release --bin vcam_cli
-          for f in ../presets/*.xml; do
+          set -euo pipefail
+          for f in ../presets/*.xml ../presets/lmc_ports/*.xml; do
+            [ -e "$f" ] || continue
             ./target/release/vcam_cli validate --preset "$f" > /dev/null
             echo "valid preset: $f"
           done
@@ -78,6 +91,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine -> target
+          cache-on-failure: true
 
       - name: Run the engine test-suite on the real NEON code paths
         working-directory: engine
@@ -98,6 +112,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Install Android SDK packages + NDK (runner has the SDK preinstalled)
         run: |
@@ -121,6 +137,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine -> target
+          cache-on-failure: true
 
       - uses: taiki-e/install-action@v2
         with:

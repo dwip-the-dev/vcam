@@ -107,14 +107,14 @@ impl Lut3D {
                 return Err("1D .cube LUTs are not supported; use a 3D LUT".into());
             }
             if upper == "DOMAIN_MIN" {
-                for i in 0..3 {
-                    dmin[i] = it.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+                for slot in dmin.iter_mut() {
+                    *slot = it.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
                 }
                 continue;
             }
             if upper == "DOMAIN_MAX" {
-                for i in 0..3 {
-                    dmax[i] = it.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+                for slot in dmax.iter_mut() {
+                    *slot = it.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
                 }
                 continue;
             }
@@ -523,20 +523,6 @@ struct GradeCtx {
     lut: Option<Arc<Lut3D>>,
 }
 
-/// Three-pass running-sum box blur (O(1) per pixel) — Gaussian-like falloff for
-/// large-radius effects (halation, clarity).
-fn box_blur3(src: &[f32], out: &mut [f32], tmp: &mut [f32], w: usize, h: usize, radius: usize) {
-    let r = radius.max(1) as i32;
-    unsafe {
-        crate::ffi::vcam_box_blur_h(src.as_ptr(), tmp.as_mut_ptr(), w as i32, h as i32, r);
-        crate::ffi::vcam_box_blur_v(tmp.as_ptr(), out.as_mut_ptr(), w as i32, h as i32, r);
-        crate::ffi::vcam_box_blur_h(out.as_ptr(), tmp.as_mut_ptr(), w as i32, h as i32, r);
-        crate::ffi::vcam_box_blur_v(tmp.as_ptr(), out.as_mut_ptr(), w as i32, h as i32, r);
-        crate::ffi::vcam_box_blur_h(out.as_ptr(), tmp.as_mut_ptr(), w as i32, h as i32, r);
-        crate::ffi::vcam_box_blur_v(tmp.as_ptr(), out.as_mut_ptr(), w as i32, h as i32, r);
-    }
-}
-
 fn gaussian_kernel(sigma: f32, radius: usize) -> (Vec<f32>, usize) {
     let r = radius.max(1);
     let mut k = Vec::with_capacity(2 * r + 1);
@@ -562,7 +548,7 @@ fn is_identity_curve(points: &[[f32; 2]]) -> bool {
 }
 
 /// Full pipeline on scene-linear planar RGB (modified in place).
-pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str>, mut timings: Option<&mut Timings>) {
+pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str>, timings: Option<&mut Timings>) {
     let w = rgb.w;
     let h = rgb.h;
     let n = w * h;
@@ -639,6 +625,36 @@ pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str
             }
         }
     }
+    // ---- 2b. highlight bloom (broader, softer glow on bright sources) ----
+    if preset.effects.halation > 0.0 && w > 8 && h > 8 {
+        let thr = (preset.effects.halation_threshold - 0.05).clamp(0.5, 0.95);
+        let mut hi = vec![0.0f32; n];
+        for i in 0..n {
+            let mx = rgb.r[i].max(rgb.g[i]).max(rgb.b[i]);
+            if mx > thr {
+                let t = ((mx - thr) / (1.0 - thr).max(0.05)).min(1.5);
+                hi[i] = t * t * 0.6;
+            }
+        }
+        let rpx = ((preset.effects.halation_radius * w as f32 / 4096.0).round() as usize).clamp(4, 96) * 2;
+        let sigma = (rpx as f32) * 0.5;
+        let (kernel, rad) = gaussian_kernel(sigma, rpx);
+        let mut tmp = vec![0f32; n];
+        let mut blurred = vec![0f32; n];
+        unsafe {
+            crate::ffi::vcam_blur_h(hi.as_ptr(), tmp.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), rad as i32);
+            crate::ffi::vcam_blur_v(tmp.as_ptr(), blurred.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), rad as i32);
+        }
+        let k = preset.effects.halation * 0.35;
+        for i in 0..n {
+            let gl = blurred[i] * k;
+            if gl > 1e-6 {
+                rgb.r[i] += gl * 1.05;
+                rgb.g[i] += gl * 0.95;
+                rgb.b[i] += gl * 0.90;
+            }
+        }
+    }
 
     // ---- 3. shoulder tone map + sRGB OETF ----
     let knee = preset.tone.shoulder.clamp(0.6, 0.98);
@@ -683,30 +699,64 @@ pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str
             crate::ffi::vcam_blur_h(y.as_ptr(), tmp.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), krad as i32);
             crate::ffi::vcam_blur_v(tmp.as_ptr(), blur.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), krad as i32);
         }
+        // sigma-linked coring threshold from residual std
+        let mut sq = 0.0f32;
+        for i in 0..n {
+            let d = y[i] - blur[i];
+            sq += d * d;
+        }
+        let sigma = (sq / n as f32).sqrt().clamp(0.001, 0.05);
+        let coring = (2.5 * sigma).clamp(0.002, 0.02);
+        // local min/max for overshoot clamp
+        let mut lmin = vec![0.0f32; n];
+        let mut lmax = vec![0.0f32; n];
+        for yy in 0..h {
+            for xx in 0..w {
+                let mut mn = y[yy * w + xx];
+                let mut mx = mn;
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let xi = (xx as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                        let yi = (yy as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                        let v = y[yi * w + xi];
+                        if v < mn { mn = v; }
+                        if v > mx { mx = v; }
+                    }
+                }
+                lmin[yy * w + xx] = mn;
+                lmax[yy * w + xx] = mx;
+            }
+        }
         let amount = preset.detail.sharpen * 1.35;
         let pr = SendPtr(rgb.r.as_mut_ptr());
         let pg = SendPtr(rgb.g.as_mut_ptr());
         let pb = SendPtr(rgb.b.as_mut_ptr());
         let py = SendPtr(y.as_mut_ptr());
         let pbl = SendPtr(blur.as_mut_ptr());
+        let plmin = SendPtr(lmin.as_mut_ptr());
+        let plmax = SendPtr(lmax.as_mut_ptr());
         par_range(n, 4096, move |s, e| unsafe {
             let r = std::slice::from_raw_parts_mut(pr.p().add(s), e - s);
             let g = std::slice::from_raw_parts_mut(pg.p().add(s), e - s);
             let b = std::slice::from_raw_parts_mut(pb.p().add(s), e - s);
             let ys = std::slice::from_raw_parts(py.p().add(s), e - s);
             let bl = std::slice::from_raw_parts(pbl.p().add(s), e - s);
+            let mn = std::slice::from_raw_parts(plmin.p().add(s), e - s);
+            let mx = std::slice::from_raw_parts(plmax.p().add(s), e - s);
             for i in 0..(e - s) {
                 let mut d = ys[i] - bl[i];
-                // coring: ignore tiny (noise-level) variations
                 let ad = d.abs();
-                if ad < 0.006 {
+                if ad < coring {
                     continue;
                 }
-                d = d.signum() * (ad - 0.006);
-                // soft-limit to avoid halos
+                d = d.signum() * (ad - coring);
                 let mut boost = d * amount;
                 let lim = 0.085;
                 boost = lim * (boost / lim).tanh();
+                // overshoot clamp to local min/max +/- 0.02
+                let lo = mn[i] - 0.02 - ys[i];
+                let hi = mx[i] + 0.02 - ys[i];
+                boost = boost.clamp(lo, hi);
                 r[i] = (r[i] + boost).clamp(0.0, 1.0);
                 g[i] = (g[i] + boost).clamp(0.0, 1.0);
                 b[i] = (b[i] + boost).clamp(0.0, 1.0);
@@ -720,12 +770,10 @@ pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str
             crate::ffi::vcam_rgb_to_luma(rgb.r.as_ptr(), rgb.g.as_ptr(), rgb.b.as_ptr(), y.as_mut_ptr(), n);
         }
         let rad = ((w as f32 / 220.0).round() as usize).clamp(6, 48);
-        let (kernel, krad) = gaussian_kernel(rad as f32 * 0.42, rad);
-        let mut tmp = vec![0f32; n];
         let mut blur = vec![0f32; n];
         unsafe {
-            crate::ffi::vcam_blur_h(y.as_ptr(), tmp.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), krad as i32);
-            crate::ffi::vcam_blur_v(tmp.as_ptr(), blur.as_mut_ptr(), w as i32, h as i32, kernel.as_ptr(), krad as i32);
+            // guided (edge-aware) clarity base instead of plain Gaussian
+            crate::ffi::vcam_guided_filter(y.as_ptr(), y.as_ptr(), std::ptr::null(), blur.as_mut_ptr(), w as i32, h as i32, rad as i32, 0.1);
         }
         let amount = preset.detail.clarity * 0.70;
         let pr = SendPtr(rgb.r.as_mut_ptr());
@@ -769,6 +817,33 @@ pub fn grade_in_place(rgb: &mut PlanarRgb, preset: &Preset, lut_dir: Option<&str
                 r[i] = o[0];
                 g[i] = o[1];
                 b[i] = o[2];
+            }
+        });
+    }
+    // ---- 6. radial vignette (display domain, post-grade) ----
+    if preset.effects.vignette > 0.0 && w > 4 && h > 4 {
+        let amount = preset.effects.vignette;
+        let cx = (w as f32 - 1.0) * 0.5;
+        let cy = (h as f32 - 1.0) * 0.5;
+        let pr = SendPtr(rgb.r.as_mut_ptr());
+        let pg = SendPtr(rgb.g.as_mut_ptr());
+        let pb = SendPtr(rgb.b.as_mut_ptr());
+        par_range(n, 4096, move |s, e| unsafe {
+            let r = std::slice::from_raw_parts_mut(pr.p().add(s), e - s);
+            let g = std::slice::from_raw_parts_mut(pg.p().add(s), e - s);
+            let b = std::slice::from_raw_parts_mut(pb.p().add(s), e - s);
+            for i in 0..(e - s) {
+                let gi = s + i;
+                let x = (gi % w) as f32;
+                let y = (gi / w) as f32;
+                let dx = if cx > 0.0 { (x - cx) / cx } else { 0.0 };
+                let dy = if cy > 0.0 { (y - cy) / cy } else { 0.0 };
+                let rr = (dx * dx + dy * dy).sqrt().min(1.4);
+                let t = smoothstep(0.35, 1.0, rr);
+                let factor = (1.0 - amount * t).clamp(0.0, 1.0);
+                r[i] *= factor;
+                g[i] *= factor;
+                b[i] *= factor;
             }
         });
     }
@@ -850,5 +925,24 @@ mod tests {
         for i in 1..lut.len() {
             assert!(lut[i] >= lut[i - 1] - 1e-4);
         }
+    }
+
+    #[test]
+    fn vignette_darkens_corners() {
+        let mut p = Preset::default();
+        p.detail.sharpen = 0.0;
+        p.detail.clarity = 0.0;
+        p.tone.shoulder = 0.98;
+        p.effects.vignette = 0.6;
+        let mut img = PlanarRgb::new(16, 16);
+        for i in 0..256 {
+            img.r[i] = 0.5;
+            img.g[i] = 0.5;
+            img.b[i] = 0.5;
+        }
+        grade_in_place(&mut img, &p, None, None);
+        let center = img.r[8 * 16 + 8];
+        let corner = img.r[0];
+        assert!(corner < center, "corner {} center {}", corner, center);
     }
 }

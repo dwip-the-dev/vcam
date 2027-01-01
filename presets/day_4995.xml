@@ -15,7 +15,7 @@
     <point x="0.75" y="0.79"/>
     <point x="1.0" y="1.0"/>
   </tone_curve>
-  <effects halation="0.06" halation_threshold="0.86" halation_radius="16.0"/>
+  <effects halation="0.06" halation_threshold="0.86" halation_radius="16.0" vignette="0.10"/>
   <detail sharpen="0.62" radius="1.1" clarity="0.18"/>
   <lut file="teal_ember.cube" strength="0.18"/>
   <output format="jpeg" jpeg_quality="97" chroma_444="true"/>

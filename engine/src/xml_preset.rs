@@ -74,6 +74,8 @@ pub struct EffectsParams {
     pub halation: f32,
     pub halation_threshold: f32,
     pub halation_radius: f32,
+    /// Radial vignette amount (0..1): darkens the corners of the frame.
+    pub vignette: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -156,7 +158,7 @@ impl Default for ColorParams {
 }
 impl Default for EffectsParams {
     fn default() -> Self {
-        Self { halation: 0.0, halation_threshold: 0.85, halation_radius: 18.0 }
+        Self { halation: 0.0, halation_threshold: 0.85, halation_radius: 18.0, vignette: 0.0 }
     }
 }
 impl Default for DetailParams {
@@ -250,6 +252,7 @@ impl Preset {
         self.effects.halation = clampf(self.effects.halation, 0.0, 1.0);
         self.effects.halation_threshold = clampf(self.effects.halation_threshold, 0.0, 1.0);
         self.effects.halation_radius = clampf(self.effects.halation_radius, 2.0, 64.0);
+        self.effects.vignette = clampf(self.effects.vignette, 0.0, 1.0);
 
         self.detail.sharpen = clampf(self.detail.sharpen, 0.0, 1.0);
         self.detail.radius = clampf(self.detail.radius, 0.5, 3.0);
@@ -347,8 +350,8 @@ impl Preset {
         }
         s.push_str("  </tone_curve>\n");
         s.push_str(&format!(
-            "  <effects halation=\"{}\" halation_threshold=\"{}\" halation_radius=\"{}\"/>\n",
-            f(self.effects.halation), f(self.effects.halation_threshold), f(self.effects.halation_radius)
+            "  <effects halation=\"{}\" halation_threshold=\"{}\" halation_radius=\"{}\" vignette=\"{}\"/>\n",
+            f(self.effects.halation), f(self.effects.halation_threshold), f(self.effects.halation_radius), f(self.effects.vignette)
         ));
         s.push_str(&format!(
             "  <detail sharpen=\"{}\" radius=\"{}\" clarity=\"{}\"/>\n",
@@ -666,6 +669,7 @@ pub fn parse_preset(xml: &str) -> Result<(Preset, Vec<String>), String> {
         p.effects.halation = get_f32(e, "halation", p.effects.halation);
         p.effects.halation_threshold = get_f32(e, "halation_threshold", p.effects.halation_threshold);
         p.effects.halation_radius = get_f32(e, "halation_radius", p.effects.halation_radius);
+        p.effects.vignette = get_f32(e, "vignette", p.effects.vignette);
     }
     if let Some(e) = root.child("detail") {
         p.detail.sharpen = get_f32(e, "sharpen", p.detail.sharpen);
@@ -739,6 +743,16 @@ mod tests {
         assert!(parse_preset("<foo/>").is_err());
         assert!(parse_preset(r#"<vcam_preset version="9"/>"#).is_err());
         assert!(parse_preset("<vcam_preset").is_err());
+    }
+
+    #[test]
+    fn vignette_roundtrips() {
+        let xml = r#"<vcam_preset version="1"><effects halation="0.1" vignette="0.35"/></vcam_preset>"#;
+        let p = parse_preset(xml).unwrap().0;
+        assert!((p.effects.vignette - 0.35).abs() < 1e-6);
+        let xml2 = p.to_xml();
+        let p2 = parse_preset(&xml2).unwrap().0;
+        assert!((p2.effects.vignette - 0.35).abs() < 1e-6);
     }
 
     #[test]
