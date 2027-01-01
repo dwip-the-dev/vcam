@@ -65,12 +65,12 @@ pub fn rotate_rgb_cw(src: &PlanarRgb, turns: u32) -> PlanarRgb {
     match turns % 4 {
         0 => src.clone(),
         1 => {
-            // 90° CW: dest(dx, dy) = src(sx = dy, sy = h - 1 - dx), out dims h x w
+            // 90° CW: out dims h x w. dest(dx,dy) = src(h-1-dx, dy)
             let mut out = PlanarRgb::new(h, w);
-            for dy in 0..h {
-                for dx in 0..w {
+            for dy in 0..w {
+                for dx in 0..h {
                     let si = (h - 1 - dx) * w + dy;
-                    let di = dy * w + dx;
+                    let di = dy * h + dx;
                     out.r[di] = src.r[si];
                     out.g[di] = src.g[si];
                     out.b[di] = src.b[si];
@@ -90,12 +90,12 @@ pub fn rotate_rgb_cw(src: &PlanarRgb, turns: u32) -> PlanarRgb {
             out
         }
         _ => {
-            // 270° CW: dest(dx, dy) = src(sx = w - 1 - dy, sy = dx), out dims h x w
+            // 270° CW: out dims h x w. dest(dx,dy) = src(w-1-dy, dx) -> src row (w-1-dy), col dx
             let mut out = PlanarRgb::new(h, w);
-            for dy in 0..h {
-                for dx in 0..w {
-                    let si = dx * w + (w - 1 - dy);
-                    let di = dy * w + dx;
+            for dy in 0..w {
+                for dx in 0..h {
+                    let si = (w - 1 - dy) * w + dx;
+                    let di = dy * h + dx;
                     out.r[di] = src.r[si];
                     out.g[di] = src.g[si];
                     out.b[di] = src.b[si];
