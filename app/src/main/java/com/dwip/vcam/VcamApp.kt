@@ -171,6 +171,7 @@ class VcamState(context: Context) {
             }
 
             override fun onCaptureFailed(message: String) {
+                android.util.Log.w("vcam", "capture_failed: $message")
                 capturing = false
                 progress = 0f
                 progressLabel = ""

@@ -145,15 +145,44 @@ class Camera2Controller(
     // Lifecycle
     // ------------------------------------------------------------------
 
+    /** Chosen preview buffer size in sensor orientation (for aspect-correct TextureView transform). */
+    @Volatile var previewSize: Size? = null
+        private set
+
+    /** Clockwise rotation needed to display preview buffers upright. */
+    val previewRotationDegrees: Int
+        get() = currentCaps?.sensorOrientation ?: 90
+
     /** Attach the preview SurfaceTexture (e.g. from a TextureView). */
     fun attachPreview(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
         previewSurface?.release()
-        val s = Surface(surfaceTexture)
-        previewSurface = s
+        // Pick a sane ~1080p preview buffer size in sensor coordinates and tell
+        // the SurfaceTexture about it so the TextureView transform knows the exact
+        // buffer aspect (prevents stretched / weirdly cropped previews).
+        val chosen = runCatching {
+            val chars = characteristics ?: manager.getCameraCharacteristics(facingCameraId())
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            val sizes = map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()
+            sizes.filter { it.width.toLong() * it.height <= 2_600_000L && it.width >= it.height }
+                .maxByOrNull { it.width.toLong() * it.height }
+                ?: sizes.firstOrNull()
+        }.getOrNull()
+        if (chosen != null) {
+            runCatching { surfaceTexture.setDefaultBufferSize(chosen.width, chosen.height) }
+            previewSize = chosen
+        }
+        previewSurface = Surface(surfaceTexture)
         handler.post {
             if (device == null) openInternal(facing) else updateRepeatingRequest()
         }
     }
+
+    private fun facingCameraId(): String =
+        if (facing == CameraCharacteristics.LENS_FACING_FRONT) {
+            currentCaps?.frontId ?: findCameraId(facing) ?: "1"
+        } else {
+            currentCaps?.rearId ?: findCameraId(facing) ?: "0"
+        }
 
     fun detachPreview() {
         handler.post {
@@ -725,6 +754,7 @@ class Camera2Controller(
     }
 
     private fun failCapture(message: String) {
+        Log.w(TAG, "failCapture: $message")
         capturing = false
         pendingCaptureJob = null
         drainQueues()

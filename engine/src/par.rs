@@ -12,10 +12,13 @@ impl<T> SendPtr<T> {
 }
 
 pub fn num_threads() -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8)
+    let cap = if cfg!(target_os = "android") { 4 } else { 8 };
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, cap)
 }
 
 /// Runs `f(start, end)` over `0..n` split into up to `num_threads()` chunks.
+/// If the OS refuses to spawn a worker (memory pressure), that chunk runs
+/// inline instead of panicking across the JNI boundary.
 pub fn par_range<F>(n: usize, min_chunk: usize, f: F)
 where
     F: Fn(usize, usize) + Sync,
@@ -34,7 +37,13 @@ where
         while start < n {
             let end = (start + chunk).min(n);
             let fr = &f;
-            s.spawn(move || fr(start, end));
+            if std::thread::Builder::new()
+                .name("vcam-worker".into())
+                .spawn_scoped(s, move || fr(start, end))
+                .is_err()
+            {
+                fr(start, end);
+            }
             start = end;
         }
     });

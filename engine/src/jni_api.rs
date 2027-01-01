@@ -11,6 +11,12 @@ use crate::merge::{BurstConfig, BurstSession, FrameMeta, FrameStatus, OutputOpti
 use crate::preview::{preview_grade_image, PreviewSession};
 use crate::xml_preset::{parse_preset, Preset};
 
+fn panic_msg(p: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = p.downcast_ref::<&str>() { (*s).to_string() }
+    else if let Some(s) = p.downcast_ref::<String>() { s.clone() }
+    else { "unknown panic".to_string() }
+}
+
 fn jstr(env: &mut JNIEnv, s: &JString) -> Result<String, String> {
     env.get_string(s).map(|v| String::from(v)).map_err(|e| format!("jni string: {e}"))
 }
@@ -108,7 +114,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeValidatePres
     match res {
         Ok(Ok(canonical)) => string_out(&mut env, &canonical),
         Ok(Err(e)) => string_out(&mut env, &format!("ERROR: {e}")),
-        Err(_) => string_out(&mut env, "ERROR: native panic while validating preset"),
+        Err(e) => string_out(&mut env, &format!("ERROR: native panic while validating preset: {}", panic_msg(e))),
     }
 }
 
@@ -163,7 +169,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeBurstCreate<
             0
         }
         Err(_) => {
-            throw(&mut env, "native panic in nativeBurstCreate");
+            throw(&mut env, &format!("native panic in nativeBurstCreate: {}", panic_msg(e)));
             0
         }
     }
@@ -209,7 +215,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeBurstAddFram
             0
         }
         Err(_) => {
-            throw(&mut env, "native panic in nativeBurstAddFrame");
+            throw(&mut env, &format!("native panic in nativeBurstAddFrame: {}", panic_msg(e)));
             0
         }
     }
@@ -251,7 +257,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeBurstFinish<
             std::ptr::null_mut()
         }
         Err(_) => {
-            throw(&mut env, "native panic in nativeBurstFinish");
+            throw(&mut env, &format!("native panic in nativeBurstFinish: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
     }
@@ -341,7 +347,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeProcessRearB
             std::ptr::null_mut()
         }
         Err(_) => {
-            throw(&mut env, "native panic in nativeProcessRearBurst");
+            throw(&mut env, &format!("native panic in nativeProcessRearBurst: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
     }
@@ -381,7 +387,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativeProcessFront
             std::ptr::null_mut()
         }
         Err(_) => {
-            throw(&mut env, "native panic in nativeProcessFrontYuv");
+            throw(&mut env, &format!("native panic in nativeProcessFrontYuv: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
     }
@@ -406,7 +412,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativePreviewCreat
             0
         }
         Err(_) => {
-            throw(&mut env, "native panic in nativePreviewCreate");
+            throw(&mut env, &format!("native panic in nativePreviewCreate: {}", panic_msg(e)));
             0
         }
     }
@@ -438,7 +444,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativePreviewGrade
             std::ptr::null_mut()
         }
         Err(_) => {
-            throw(&mut env, "native panic in nativePreviewGrade");
+            throw(&mut env, &format!("native panic in nativePreviewGrade: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
     }
@@ -493,7 +499,7 @@ pub extern "system" fn Java_com_dwip_vcam_engine_NativeEngine_nativePreviewGrade
             std::ptr::null_mut()
         }
         Err(_) => {
-            throw(&mut env, "native panic in nativePreviewGradeImage");
+            throw(&mut env, &format!("native panic in nativePreviewGradeImage: {}", panic_msg(e)));
             std::ptr::null_mut()
         }
     }

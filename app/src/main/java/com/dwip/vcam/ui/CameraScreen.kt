@@ -1,5 +1,6 @@
 package com.dwip.vcam.ui
 
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -163,6 +164,10 @@ fun CameraScreen(state: VcamState) {
                     update = { tv ->
                         val mirror = if (state.isFront) -1f else 1f
                         if (tv.scaleX != mirror) tv.scaleX = mirror
+                        val bw = state.controller.previewSize?.width ?: 1920
+                        val bh = state.controller.previewSize?.height ?: 1080
+                        val rot = state.controller.previewRotationDegrees
+                        tv.post { configurePreviewTransform(tv, bw, bh, rot) }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -553,6 +558,27 @@ private fun HorizonIndicator(angleDeg: Float, modifier: Modifier = Modifier) {
             drawLine(color, Offset(0f, cy - dy * 0.2f), Offset(size.width, cy + dy * 0.2f), strokeWidth = 2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
         }
     }
+}
+
+/**
+ * Map the camera's sensor-oriented preview buffer into the portrait TextureView
+ * with the correct clockwise rotation and aspect-preserving centre crop. Without
+ * this, TextureView stretches the landscape buffer into the tall viewfinder.
+ */
+private fun configurePreviewTransform(tv: TextureView, bw: Int, bh: Int, sensorRotation: Int) {
+    if (bw <= 0 || bh <= 0 || tv.width <= 0 || tv.height <= 0) return
+    val swapped = sensorRotation % 180 != 0
+    val effW = if (swapped) bh else bw
+    val effH = if (swapped) bw else bh
+    val vw = tv.width.toFloat()
+    val vh = tv.height.toFloat()
+    val scale = maxOf(vw / effW, vh / effH)
+    val m = Matrix()
+    m.setTranslate(-bw / 2f, -bh / 2f)
+    m.postRotate(sensorRotation.toFloat())
+    m.postScale(scale, scale)
+    m.postTranslate(vw / 2f, vh / 2f)
+    tv.setTransform(m)
 }
 
 /** Screen-plane roll angle from the rotation vector sensor (0° = perfectly level). */
