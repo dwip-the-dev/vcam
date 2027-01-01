@@ -576,7 +576,7 @@ private fun configurePreviewTransform(tv: TextureView, bw: Int, bh: Int, sensorR
     val m = Matrix()
     m.setScale(scale, scale)
     m.postTranslate(vw / 2f - bw * scale / 2f, vh / 2f - bh * scale / 2f)
-    android.util.Log.d("vcam", "preview_transform buffer=${bw}x${bh} view=${tv.width}x${tv.height} sensorRot=$sensorRotation scale=$scale")
+    android.util.Log.i("vcam", "preview_transform buffer=${bw}x${bh} view=${tv.width}x${tv.height} sensorRot=$sensorRotation scale=$scale")
     tv.setTransform(m)
 }
 

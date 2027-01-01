@@ -175,6 +175,7 @@ class Camera2Controller(
         if (chosen != null) {
             runCatching { surfaceTexture.setDefaultBufferSize(chosen.width, chosen.height) }
             previewSize = chosen
+            Log.i(TAG, "preview buffer chosen=${chosen.width}x${chosen.height} sensorRot=${currentCaps?.sensorOrientation}")
         }
         previewSurface = Surface(surfaceTexture)
         handler.post {
