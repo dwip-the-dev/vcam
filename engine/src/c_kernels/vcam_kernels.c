@@ -355,10 +355,10 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
                 dDV += a*a;
             }
             float epsH = (dLH > dRH ? dLH : dRH);
-            float t = (dUV > dDV ? dUV : dDV);
+            float t = (dUH > dDH ? dUH : dDH);
             if (t < epsH) epsH = t;
             float epsV = (dLV > dRV ? dLV : dRV);
-            t = (dUH > dDH ? dUH : dDH);
+            t = (dUV > dDV ? dUV : dDV);
             if (t < epsV) epsV = t;
 
             int cH = 0, cV = 0;
@@ -408,7 +408,7 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
         }
     }
 
-    /* False-color chroma-spike clamp (retain original behaviour). */
+    /* Proper 3x3 median chroma clamp: only isolated spikes. */
     {
         float *cr = (float *)malloc((size_t)n * sizeof(float));
         float *cb = (float *)malloc((size_t)n * sizeof(float));
@@ -417,44 +417,59 @@ static void demosaic_patch(const float *rp, int rpw, int dw, int dh, int gx0, in
                 cr[i] = rgb[i * 3 + 0] - rgb[i * 3 + 1];
                 cb[i] = rgb[i * 3 + 2] - rgb[i * 3 + 1];
             }
-            float mean_cr = 0, mean_cb = 0;
-            for (int i = 0; i < n; i++) { mean_cr += cr[i]; mean_cb += cb[i]; }
-            mean_cr /= (float)n; mean_cb /= (float)n;
-            float var_cr = 0, var_cb = 0;
-            for (int i = 0; i < n; i++) {
-                float dcr = cr[i] - mean_cr;
-                float dcb = cb[i] - mean_cb;
-                var_cr += dcr * dcr;
-                var_cb += dcb * dcb;
-            }
-            float sig_cr = sqrtf(var_cr / (float)n + 1e-8f);
-            float sig_cb = sqrtf(var_cb / (float)n + 1e-8f);
-            if (sig_cr < 1e-4f) sig_cr = 1e-4f;
-            if (sig_cb < 1e-4f) sig_cb = 1e-4f;
-            float thr_cr = 2.5f * sig_cr;
-            float thr_cb = 2.5f * sig_cb;
-            for (int j = 0; j < dh; j++) {
-                for (int i = 0; i < dw; i++) {
-                    int idx = j * dw + i;
-                    int im1 = i > 0 ? i - 1 : 0;
-                    int ip1 = i < dw - 1 ? i + 1 : dw - 1;
-                    int a = j * dw + im1;
-                    int c = j * dw + ip1;
-                    float v0 = cr[a], v1 = cr[idx], v2 = cr[c];
-                    float med_cr = v0;
-                    if ((v1 > v0) ^ (v1 > v2)) med_cr = v1;
-                    else if ((v2 > v0) ^ (v2 > v1)) med_cr = v2;
-                    if (fabsf(cr[idx] - med_cr) > thr_cr) {
-                        float sgn = cr[idx] >= med_cr ? 1.0f : -1.0f;
-                        cr[idx] = med_cr + sgn * thr_cr;
-                    }
-                    v0 = cb[a]; v1 = cb[idx]; v2 = cb[c];
-                    float med_cb = v0;
-                    if ((v1 > v0) ^ (v1 > v2)) med_cb = v1;
-                    else if ((v2 > v0) ^ (v2 > v1)) med_cb = v2;
-                    if (fabsf(cb[idx] - med_cb) > thr_cb) {
-                        float sgn = cb[idx] >= med_cb ? 1.0f : -1.0f;
-                        cb[idx] = med_cb + sgn * thr_cb;
+            for (int plane = 0; plane < 2; plane++) {
+                float *P = (plane == 0) ? cr : cb;
+                for (int j = 0; j < dh; j++) {
+                    for (int i = 0; i < dw; i++) {
+                        int idx = j * dw + i;
+                        float center = P[idx];
+                        /* gather 3x3 */
+                        /* 8 neighbours */
+                        float nbrs[8];
+                        int ni8 = 0;
+                        int is_max = 1, is_min = 1;
+                        for (int dy = -1; dy <= 1; dy++) {
+                            for (int dx = -1; dx <= 1; dx++) {
+                                if (dx == 0 && dy == 0) continue;
+                                int xi = i + dx;
+                                int yj = j + dy;
+                                if (xi < 0) xi = 0;
+                                if (xi >= dw) xi = dw - 1;
+                                if (yj < 0) yj = 0;
+                                if (yj >= dh) yj = dh - 1;
+                                float v = P[yj * dw + xi];
+                                nbrs[ni8++] = v;
+                                if (v >= center) is_max = 0;
+                                if (v <= center) is_min = 0;
+                            }
+                        }
+                        /* median of 8 neighbours */
+                        float sorted[8];
+                        for (int k = 0; k < 8; k++) sorted[k] = nbrs[k];
+                        for (int a = 1; a < 8; a++) {
+                            float key = sorted[a];
+                            int b = a - 1;
+                            while (b >= 0 && sorted[b] > key) {
+                                sorted[b + 1] = sorted[b];
+                                b--;
+                            }
+                            sorted[b + 1] = key;
+                        }
+                        float med = 0.5f * (sorted[3] + sorted[4]);
+                        /* robust scale from neighbours */
+                        float sumsq = 0.0f;
+                        for (int k = 0; k < 8; k++) {
+                            float d = nbrs[k] - med;
+                            sumsq += d * d;
+                        }
+                        float sigma = sqrtf(sumsq / 8.0f + 1e-12f);
+                        float thr = 2.5f * sigma;
+                        if (thr < 0.02f) thr = 0.02f;
+                        /* only isolated spikes (strict local extremum) */
+                        if ((is_max || is_min) && fabsf(center - med) > thr) {
+                            float sgn = (center >= med) ? 1.0f : -1.0f;
+                            P[idx] = med + sgn * thr;
+                        }
                     }
                 }
             }
