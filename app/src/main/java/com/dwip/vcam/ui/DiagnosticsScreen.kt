@@ -96,6 +96,19 @@ fun DiagnosticsScreen(state: VcamState, onBack: () -> Unit) {
                     Mono("saved: ${lo.displayName} · ${lo.format} · wall ${lo.totalMs} ms")
                 }
             }
+            DiagCard("Preview calibration") {
+                Mono(state.previewInfo() + "\nviewfinder transform=${state.previewTransformMode}")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("0°", "+90°", "-90°", "180°").forEachIndexed { idx, label ->
+                        androidx.compose.material3.FilterChip(
+                            selected = state.previewTransformMode == idx,
+                            onClick = { state.previewTransformMode = idx },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Text("Tap a rotation, then press Back to inspect the live viewfinder.", style = MaterialTheme.typography.bodySmall, color = VcamMuted)
+            }
             DiagCard("Native engine (JNI)") {
                 Mono(info)
             }

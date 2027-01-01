@@ -167,7 +167,8 @@ fun CameraScreen(state: VcamState) {
                         val bw = state.controller.previewSize?.width ?: 1920
                         val bh = state.controller.previewSize?.height ?: 1080
                         val rot = state.controller.previewRotationDegrees
-                        tv.post { configurePreviewTransform(tv, bw, bh, rot) }
+                        val mode = state.previewTransformMode
+                        tv.post { configurePreviewTransform(tv, bw, bh, rot, mode) }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -565,18 +566,26 @@ private fun HorizonIndicator(angleDeg: Float, modifier: Modifier = Modifier) {
  * with the correct clockwise rotation and aspect-preserving centre crop. Without
  * this, TextureView stretches the landscape buffer into the tall viewfinder.
  */
-private fun configurePreviewTransform(tv: TextureView, bw: Int, bh: Int, sensorRotation: Int) {
+private fun configurePreviewTransform(tv: TextureView, bw: Int, bh: Int, sensorRotation: Int, mode: Int) {
     if (bw <= 0 || bh <= 0 || tv.width <= 0 || tv.height <= 0) return
     val vw = tv.width.toFloat()
     val vh = tv.height.toFloat()
-    // The MediaTek/vivo HAL already delivers SurfaceTexture preview buffers in
-    // display orientation (portrait). Apply only an aspect-preserving centre-crop
-    // scale — adding a second rotation would turn the viewfinder sideways.
-    val scale = maxOf(vw / bw, vh / bh)
+    val angle = when (mode) {
+        1 -> 90f
+        2 -> -90f
+        3 -> 180f
+        else -> 0f
+    }
+    val swapped = abs(angle) == 90f
+    val effW = if (swapped) bh else bw
+    val effH = if (swapped) bw else bh
+    val scale = maxOf(vw / effW, vh / effH)
     val m = Matrix()
-    m.setScale(scale, scale)
-    m.postTranslate(vw / 2f - bw * scale / 2f, vh / 2f - bh * scale / 2f)
-    android.util.Log.i("vcam", "preview_transform buffer=${bw}x${bh} view=${tv.width}x${tv.height} sensorRot=$sensorRotation scale=$scale")
+    m.setTranslate(-bw / 2f, -bh / 2f)
+    if (angle != 0f) m.postRotate(angle)
+    m.postScale(scale, scale)
+    m.postTranslate(vw / 2f, vh / 2f)
+    android.util.Log.i("vcam", "preview_transform buffer=${bw}x${bh} view=${tv.width}x${tv.height} sensorRot=$sensorRotation mode=$mode scale=$scale")
     tv.setTransform(m)
 }
 

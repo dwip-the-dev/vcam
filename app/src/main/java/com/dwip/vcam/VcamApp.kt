@@ -124,6 +124,9 @@ class VcamState(context: Context) {
     var gridOn by mutableStateOf(false)
     var manualRailOpen by mutableStateOf(false)
     var manual by mutableStateOf(ManualControls())
+    /** Debug override for preview transform calibration (0=none, 1=+90, 2=-90, 3=180). */
+    var previewTransformMode by mutableStateOf(0)
+    fun previewInfo(): String = controller.previewInfo()
 
     // navigation / results
     var screen by mutableStateOf(AppScreen.Camera)

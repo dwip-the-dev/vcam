@@ -153,6 +153,9 @@ class Camera2Controller(
     val previewRotationDegrees: Int
         get() = currentCaps?.sensorOrientation ?: 90
 
+    fun previewInfo(): String =
+        "buffer=${previewSize?.width ?: 0}x${previewSize?.height ?: 0} sensorRot=$previewRotationDegrees caps=${currentCaps?.cameraId}"
+
     /** Attach the preview SurfaceTexture (e.g. from a TextureView). */
     fun attachPreview(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
         previewSurface?.release()
