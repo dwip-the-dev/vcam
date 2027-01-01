@@ -237,8 +237,10 @@ pub fn estimate_shift_coarse(anchor: &Pyramid, frame: &Pyramid) -> Shift {
     let best = cands.first().map(|c| (c.1, c.2)).unwrap_or((0, 0));
     let fdx = best.0 as f32 * 2.0;
     let fdy = best.1 as f32 * 2.0;
-    // sanity: reject absurd shifts (> 12% of the frame)
-    let max_shift = anchor.dims[0].0 as f32 * 2.0 * 0.12;
+    // sanity: reject absurd shifts (> 4% of the frame on either axis).
+    // A handheld burst should never move more than a few percent per frame;
+    // anything larger is a mis-match that would warp/streak the output.
+    let max_shift = anchor.dims[0].0 as f32 * 2.0 * 0.04;
     if fdx.abs() > max_shift || fdy.abs() > max_shift {
         return Shift { dx: 0.0, dy: 0.0, confidence: 0.05, rmse: 0.5 };
     }
@@ -305,6 +307,15 @@ pub fn estimate_shift_tiles(anchor: &Pyramid, frame: &Pyramid, tile_size: usize)
             }
             let conf = if best.0.is_finite() { (1.0 - (best.0 / 0.5).min(1.0)).max(0.1) } else { 0.1 };
             out.push(Shift { dx: best.1 as f32 * 2.0, dy: best.2 as f32 * 2.0, confidence: conf, rmse: best.0 });
+        }
+    }
+    // Sanity clamp: a per-tile shift that deviates too far from the global
+    // shift is almost certainly a mis-match (parallax/occlusion/noise) and
+    // warping with it smears colored streaks. Fall back to the global shift.
+    let limit = 24.0f32;
+    for s in out.iter_mut() {
+        if (s.dx - global.dx).abs() > limit || (s.dy - global.dy).abs() > limit {
+            *s = global;
         }
     }
     out
