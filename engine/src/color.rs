@@ -432,55 +432,55 @@ fn grade_pixel(mut r: f32, mut g: f32, mut b: f32, ctx: &GradeCtx) -> [f32; 3] {
     let col = &ctx.preset.color;
     let need_hsl = ctx.has_hsl || col.vibrance != 0.0 || col.saturation != 0.0;
     if need_hsl {
-        let (h, mut s, mut l) = rgb_to_hsl(r, g, b);
-        if ctx.has_hsl && s > 1e-4 {
-            let mut dh = 0.0f32;
-            let mut sat_mul = 0.0f32;
-            let mut dl = 0.0f32;
-            for i in 0..BAND_COUNT {
-                let bnd = &col.hsl[i];
-                if bnd.hue == 0.0 && bnd.sat == 0.0 && bnd.lum == 0.0 {
-                    continue;
+        let do_hsl = ctx.has_hsl || col.vibrance != 0.0;
+        if do_hsl {
+            let (h, mut s, mut l) = rgb_to_hsl(r, g, b);
+            let mut changed = false;
+            let mut nh = h;
+            if ctx.has_hsl && s > 1e-4 {
+                let mut dh = 0.0f32;
+                let mut sat_mul = 0.0f32;
+                let mut dl = 0.0f32;
+                for i in 0..BAND_COUNT {
+                    let bnd = &col.hsl[i];
+                    if bnd.hue == 0.0 && bnd.sat == 0.0 && bnd.lum == 0.0 {
+                        continue;
+                    }
+                    let mut d = (h - BAND_CENTERS[i]).abs();
+                    if d > 180.0 {
+                        d = 360.0 - d;
+                    }
+                    let inner = BAND_INNER[i];
+                    let outer = BAND_OUTER[i];
+                    if d >= inner + outer {
+                        continue;
+                    }
+                    let w = if d <= inner {
+                        1.0
+                    } else {
+                        let tt = (d - inner) / outer;
+                        1.0 - (tt * tt * (3.0 - 2.0 * tt))
+                    };
+                    dh += w * bnd.hue * 26.0;
+                    sat_mul += w * bnd.sat;
+                    dl += w * bnd.lum * 0.16;
                 }
-                let mut d = (h - BAND_CENTERS[i]).abs();
-                if d > 180.0 {
-                    d = 360.0 - d;
-                }
-                let inner = BAND_INNER[i];
-                let outer = BAND_OUTER[i];
-                if d >= inner + outer {
-                    continue;
-                }
-                let w = if d <= inner {
-                    1.0
-                } else {
-                    let tt = (d - inner) / outer;
-                    1.0 - (tt * tt * (3.0 - 2.0 * tt))
-                };
-                dh += w * bnd.hue * 26.0;
-                sat_mul += w * bnd.sat;
-                dl += w * bnd.lum * 0.16;
+                nh = (h + dh).rem_euclid(360.0);
+                s = (s * (1.0 + sat_mul)).clamp(0.0, 1.0);
+                l = (l + dl).clamp(0.0, 1.0);
+                changed = true;
             }
-            let _ = &mut dh;
-            let nh = (h + dh).rem_euclid(360.0);
-            s = (s * (1.0 + sat_mul)).clamp(0.0, 1.0);
-            l = (l + dl).clamp(0.0, 1.0);
-            let (rr, gg, bb) = hsl_to_rgb(nh, s, l);
-            r = rr;
-            g = gg;
-            b = bb;
-        }
-        if col.vibrance != 0.0 {
-            // vibrance in HSL space: focus on low-saturation colours
-            let (h2, s2, l2) = rgb_to_hsl(r, g, b);
-            if s2 > 1e-4 {
-                let mut ns = if col.vibrance > 0.0 {
-                    s2 + col.vibrance * (1.0 - s2) * 0.45 * (1.0 - 0.35 * s2)
+            if col.vibrance != 0.0 && s > 1e-4 {
+                let ns = if col.vibrance > 0.0 {
+                    s + col.vibrance * (1.0 - s) * 0.45 * (1.0 - 0.35 * s)
                 } else {
-                    s2 * (1.0 + col.vibrance * 0.8)
+                    s * (1.0 + col.vibrance * 0.8)
                 };
-                ns = ns.clamp(0.0, 1.0);
-                let (rr, gg, bb) = hsl_to_rgb(h2, ns, l2);
+                s = ns.clamp(0.0, 1.0);
+                changed = true;
+            }
+            if changed {
+                let (rr, gg, bb) = hsl_to_rgb(nh, s, l);
                 r = rr;
                 g = gg;
                 b = bb;

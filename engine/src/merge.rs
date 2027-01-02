@@ -8,7 +8,7 @@
 //! strength + deghosting) and exposure-bracketed bursts (radiance-domain
 //! exposure fusion with mid-tone and clipping weights).
 
-use crate::align::{anisotropic_gaussian_weight, build_pyramid_from_raw, estimate_shift_coarse, estimate_shift_tiles, green_plane_f16, refine_shift_lk, structure_tensor, Pyramid, Shift};
+use crate::align::{anisotropic_gaussian_weight, build_pyramid_from_raw, estimate_shift_coarse, estimate_shift_tiles_with_global, green_plane_f16, refine_shift_lk, structure_tensor, Pyramid, Shift};
 use crate::color::{grade_in_place, PlanarRgb};
 use crate::ffi::{
     vcam_ccm_rgb_to_ycc, vcam_ycc_to_rgb, F16Plane,
@@ -534,7 +534,7 @@ impl BurstSession {
                 self.timings.frames_rejected += 1;
                 (FrameStatus::RejectedUnaligned, Shift::default(), refined.confidence, 0.0)
             } else {
-                let tile_shifts = estimate_shift_tiles(anchor_pyr, &pyr, TILE);
+                let tile_shifts = estimate_shift_tiles_with_global(anchor_pyr, &pyr, TILE, coarse);
                 let ms = self.accumulate_frame(raw16, meta, rel_gain, (refined.dx, refined.dy), Some(tile_shifts));
                 self.timings.merge_ms += ms;
                 self.accepted += 1;

@@ -860,21 +860,22 @@ void vcam_guided_filter(const float *src, const float *guide, const float *sigma
     if (w <= 0 || h <= 0) return;
     if (radius < 1) radius = 1;
     size_t n = (size_t)w * (size_t)h;
-    /* copy guide so src/dst aliasing is safe */
-    float *I = (float *)malloc(n * sizeof(float));
-    float *p = (float *)malloc(n * sizeof(float));
-    float *mean_I = (float *)malloc(n * sizeof(float));
-    float *mean_p = (float *)malloc(n * sizeof(float));
-    float *mean_Ip = (float *)malloc(n * sizeof(float));
-    float *mean_II = (float *)malloc(n * sizeof(float));
-    float *a = (float *)malloc(n * sizeof(float));
-    float *b = (float *)malloc(n * sizeof(float));
-    float *tmp = (float *)malloc(n * sizeof(float));
-    if (!I || !p || !mean_I || !mean_p || !mean_Ip || !mean_II || !a || !b || !tmp) {
-        free(I); free(p); free(mean_I); free(mean_p); free(mean_Ip); free(mean_II); free(a); free(b); free(tmp);
+    /* Single allocation for all working buffers to reduce malloc overhead. */
+    size_t total = n * 9 * sizeof(float);
+    float *buf = (float *)malloc(total);
+    if (!buf) {
         if (src != dst) memcpy(dst, src, sizeof(float) * n);
         return;
     }
+    float *I = buf;
+    float *p = buf + n;
+    float *mean_I = buf + 2*n;
+    float *mean_p = buf + 3*n;
+    float *mean_Ip = buf + 4*n;
+    float *mean_II = buf + 5*n;
+    float *a = buf + 6*n;
+    float *b = buf + 7*n;
+    float *tmp = buf + 8*n;
     for (size_t i = 0; i < n; i++) { I[i] = guide[i]; p[i] = src[i]; }
 
     /* box blur guide -> mean_I */
@@ -914,7 +915,7 @@ void vcam_guided_filter(const float *src, const float *guide, const float *sigma
         dst[i] = tmp[i] * I[i] + mean_p[i];
     }
 
-    free(I); free(p); free(mean_I); free(mean_p); free(mean_Ip); free(mean_II); free(a); free(b); free(tmp);
+    free(buf);
 }
 
 /* Accumulate a tile using a pre-demosaiced full-frame RGB buffer (no per-tile malloc). */

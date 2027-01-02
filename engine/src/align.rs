@@ -247,11 +247,9 @@ pub fn estimate_shift_coarse(anchor: &Pyramid, frame: &Pyramid) -> Shift {
     Shift { dx: fdx, dy: fdy, confidence: 0.6, rmse: 0.05 }
 }
 
-/// Per-tile coarse shift field (HDR+ style). Returns one `Shift` per tile of
-/// `tile_size` pixels on the level-0 (half-res) pyramid grid, searched in a
-/// small neighbourhood around the global coarse estimate. Shifts are in
-/// full-resolution pixels (anchor -> frame).
-pub fn estimate_shift_tiles(anchor: &Pyramid, frame: &Pyramid, tile_size: usize) -> Vec<Shift> {
+/// Per-tile shift field using a caller-supplied global shift (avoids recomputing
+/// the coarse search). Falls back to computing the coarse shift when none is given.
+pub fn estimate_shift_tiles_with_global(anchor: &Pyramid, frame: &Pyramid, tile_size: usize, global: Shift) -> Vec<Shift> {
     let nlev = anchor.levels.len().min(frame.levels.len());
     if nlev == 0 {
         return Vec::new();
@@ -267,7 +265,6 @@ pub fn estimate_shift_tiles(anchor: &Pyramid, frame: &Pyramid, tile_size: usize)
     let ts = ts.max(8);
     let tiles_x = w.div_ceil(ts);
     let tiles_y = h.div_ceil(ts);
-    let global = estimate_shift_coarse(anchor, frame);
     let ghx = (global.dx / 2.0).round() as i32;
     let ghy = (global.dy / 2.0).round() as i32;
     let mut out = Vec::with_capacity(tiles_x * tiles_y);
@@ -282,11 +279,11 @@ pub fn estimate_shift_tiles(anchor: &Pyramid, frame: &Pyramid, tile_size: usize)
                 continue;
             }
             let mut best = (f32::MAX, ghx, ghy);
-            for oy in -2i32..=2 {
-                for ox in -2i32..=2 {
+            // Reduced neighbourhood (+-1) around the global hypothesis.
+            for oy in -1i32..=1 {
+                for ox in -1i32..=1 {
                     let dx = ghx + ox;
                     let dy = ghy + oy;
-                    // clamp region
                     let rx0 = (x0 + 2).max(-dx + 2);
                     let rx1 = (x0 + tw - 2).min(w as i32 - dx - 2);
                     let ry0 = (y0 + 2).max(-dy + 2);
@@ -310,15 +307,29 @@ pub fn estimate_shift_tiles(anchor: &Pyramid, frame: &Pyramid, tile_size: usize)
         }
     }
     // Sanity clamp: a per-tile shift that deviates too far from the global
-    // shift is almost certainly a mis-match (parallax/occlusion/noise) and
-    // warping with it smears colored streaks. Fall back to the global shift.
+    // shift is almost certainly a mis-match. Fall back to the global shift.
     let limit = 24.0f32;
     for s in out.iter_mut() {
         if (s.dx - global.dx).abs() > limit || (s.dy - global.dy).abs() > limit {
             *s = global;
         }
     }
+    // Use global shift for all tiles when confidence is high.
+    if global.confidence >= 0.85 {
+        for s in out.iter_mut() {
+            *s = global;
+        }
+    }
     out
+}
+
+/// Per-tile coarse shift field (HDR+ style). Returns one `Shift` per tile of
+/// `tile_size` pixels on the level-0 (half-res) pyramid grid, searched in a
+/// small neighbourhood around the global coarse estimate. Shifts are in
+/// full-resolution pixels (anchor -> frame).
+pub fn estimate_shift_tiles(anchor: &Pyramid, frame: &Pyramid, tile_size: usize) -> Vec<Shift> {
+    let global = estimate_shift_coarse(anchor, frame);
+    estimate_shift_tiles_with_global(anchor, frame, tile_size, global)
 }
 
 /// Refine a full-resolution shift with robust Lucas-Kanade on green luma planes.
